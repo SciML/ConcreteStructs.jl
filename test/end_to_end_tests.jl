@@ -119,6 +119,10 @@ kwdef = KWDef(d = "hi", e = 2.0, f = 1 // 2)
 @test @capture_out(show(stdout, hanging_type_param)) == "HangingTypeParam{true}(1, 2.0)"
 @test @capture_out(show(stdout, MIME("text/plain"), ArgsTerse)) == "ArgsTerse"
 
+macro make_const_inner(name)
+    return esc(:($name(value::T) where {T} = new{T}(:key, value)))
+end
+
 @static if VERSION >= v"1.8"
     Base.@kwdef @concrete mutable struct ConstDefaults{T}
         const fixed::T = "fixed"
@@ -152,6 +156,32 @@ kwdef = KWDef(d = "hi", e = 2.0, f = 1 // 2)
         value::T
     end
 
+    @concrete mutable struct NestedConst{T}
+        const token
+        value::Vector{T}
+    end
+
+    @concrete mutable struct ConstMacroInner{T}
+        const token
+        value::T
+        @make_const_inner ConstMacroInner
+    end
+
+    const computed_field_type_calls = Ref(0)
+    computed_field_type() = isodd(computed_field_type_calls[] += 1) ? Any : Int
+
+    mutable struct NativeComputedConst
+        const token
+        value::computed_field_type()
+    end
+    native_field_type_calls = computed_field_type_calls[]
+    computed_field_type_calls[] = 0
+
+    @concrete mutable struct ComputedConst
+        const token
+        value::computed_field_type()
+    end
+
     @testset "Mutable const fields with defaults" begin
         defaults = ConstDefaults()
         @test typeof(defaults) === ConstDefaults{String, Int, Float64}
@@ -181,11 +211,35 @@ kwdef = KWDef(d = "hi", e = 2.0, f = 1 // 2)
 
     @testset "Converting positional constructors with const fields" begin
         value = ConstConverts(:key, 2.0)
-        @test typeof(value) === ConstConverts{Symbol}
+        @test typeof(value) === ConstConverts
         @test (value.token, value.value) === (:key, 2)
 
         explicit = ParametricConstConverts{Int}(:key, 2.0)
-        @test typeof(explicit) === ParametricConstConverts{Int, Symbol}
+        @test typeof(explicit) === ParametricConstConverts{Int}
         @test (explicit.token, explicit.value) === (:key, 2)
+    end
+
+    @testset "Default inference for nested field types" begin
+        inferred = NestedConst(:key, [1])
+        explicit = NestedConst{Int}(:key, [1])
+        @test typeof(inferred) === typeof(explicit) === NestedConst{Int}
+        @test (inferred.token, inferred.value) == (explicit.token, explicit.value) == (:key, [1])
+    end
+
+    @testset "Macro-generated inner constructor with a const field" begin
+        value = ConstMacroInner(2)
+        @test typeof(value) === ConstMacroInner{Int}
+        @test (value.token, value.value) === (:key, 2)
+    end
+
+    @testset "Computed field types use Julia's constructor semantics" begin
+        @test computed_field_type_calls[] == native_field_type_calls
+        @test fieldtype(ComputedConst, :value) === fieldtype(NativeComputedConst, :value) === Any
+        if applicable(NativeComputedConst, :key, :value)
+            value = ComputedConst(:key, :value)
+            @test (value.token, value.value) === (:key, :value)
+        else
+            @test_throws MethodError ComputedConst(:key, :value)
+        end
     end
 end

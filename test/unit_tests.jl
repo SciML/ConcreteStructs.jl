@@ -47,6 +47,17 @@ end
     @test const_variable in declaration.args[3].args
 end
 
+@testset "Parsing const fields with a body macro" begin
+    declaration = @macroexpand1 @concrete mutable struct ConstWithBodyMacro{T}
+        const a
+        b::T
+        c
+        @make_inner ConstWithBodyMacro
+    end
+    @test declaration.args[2] == :(ConstWithBodyMacro{T, __T_c} <: Any)
+    @test const_variable in declaration.args[3].args
+end
+
 @testset "_parse_struct_def" begin
     @test _parse_struct_def(struct_name) == (struct_name, [])
     @test _parse_struct_def(sub_typed_params) == (struct_name, [:T1, :(T2 <: AbstractVector{T1})])
