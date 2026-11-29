@@ -21,7 +21,7 @@ type parameters. The `terse` keyword causes the types to show without their para
 in `:compact => true` mode of an `IOContext`.
 
 ## Examples
-```julia
+```jldoctest
 julia> using ConcreteStructs
 
 julia> @concrete struct AB
@@ -29,37 +29,39 @@ julia> @concrete struct AB
            b
        end
 
-julia> ab = AB("hi", 1+im)
-AB{String,Complex{Int64}}("hi", 1 + 1im)
+julia> ab = AB("hi", 1 + im)
+AB{String, Complex{Int64}}("hi", 1 + 1im)
 
 julia> @concrete terse mutable struct CDE{D} <: Number
-            d::D
-            c
-            e::Symbol
-        end
+           d::D
+           c
+           e::Symbol
+       end
 
-julia> cde = CDE(1f0, (1,2.0), :yo)
-CDE(1.0f0, (1, 2.0), :yo)
+julia> cde = CDE(1.0f0, (1, 2.0), :yo)
+CDE{Float32}(1.0f0, (1, 2.0), :yo)
 
 julia> typeof(cde)
-CDE{Float32,Tuple{Int64,Float64}}
+CDE{Float32,Tuple{Int64, Float64}}
 
-julia> @concrete terse struct FGH{T,N,G<:AbstractArray{T,N}} <: AbstractArray{T,N}
+julia> @concrete terse struct FGH{T, N, G <: AbstractArray{T, N}} <: AbstractArray{T, N}
            f
            g::G
            h::T
        end
 
-julia> Base.size(x::FGH) = size(x.g); Base.getindex(x::FGH, i...) = getindex(x.g[i...])
+julia> Base.size(x::FGH) = size(x.g);
 
-julia> fgh = FGH(nothing, [1,2,3], 4)
-3-element FGH:
+julia> Base.getindex(x::FGH, i...) = getindex(x.g[i...]);
+
+julia> fgh = FGH(nothing, [1, 2, 3], 4)
+3-element FGH{Int64,1,Vector{Int64}}:
  1
  2
  3
 
 julia> typeof(fgh)
-FGH{Int64,1,Array{Int64,1},Nothing}
+FGH{Int64,1,Vector{Int64},Nothing}
 ```
 """
 macro concrete(expr)
@@ -73,7 +75,7 @@ macro concrete(terse, expr)
     expr, struct_name, type_params = _concretize(expr)
     struct_name = string(struct_name)
     num_params = length(type_params)
-    
+
     terse_string = if num_params == 0
         struct_name
     else
@@ -83,7 +85,7 @@ macro concrete(terse, expr)
     return quote
         $(Base).@__doc__ $expr
         function Base.show(io::IO, T::Type{<:$(Symbol(struct_name))})
-            if T isa UnionAll
+            return if T isa UnionAll
                 print(io, $struct_name)
             else
                 print(io, $(struct_name) * "{" * join(T.parameters[1:$num_params], ",") * "}")
@@ -102,13 +104,13 @@ end
 
 # Parse whole struct definition for the @concrete macro
 function _concretize(expr)
-    expr isa Expr && expr.head == :struct || error("Invalid usage of @concrete")
-    
+    original_expr, expr = _find_struct_def(expr)
+
     is_mutable = expr.args[1]
     struct_name, type_params, super = _parse_head(expr.args[2])
     line_tuples = _parse_line.(expr.args[3].args)
     lines = first.(line_tuples)
-    type_params_full = (type_params..., filter(x -> x!==nothing, last.(line_tuples))...)
+    type_params_full = (type_params..., filter(x -> x !== nothing, last.(line_tuples))...)
 
     struct_type = if length(type_params_full) == 0
         struct_name
@@ -120,16 +122,18 @@ function _concretize(expr)
     constructor_expr = _make_constructor(struct_name, type_params, type_params_full, lines)
     body = Expr(:block, lines..., constructor_expr)
     struct_expr = Expr(:struct, is_mutable, head, body)
-    
+
+    struct_expr = _apply_original_expr(original_expr, struct_expr)
+
     return struct_expr, struct_name, type_params
 end
 
 
 # Make the inner constructor function
 function _make_constructor(struct_name, type_params, type_params_full, lines)
-    lines = map(line->line isa Expr && line.head==:(=) ? line.args[1] : line, lines)
+    lines = map(line -> line isa Expr && line.head == :(=) ? line.args[1] : line, lines)
     field_lines = filter(line -> ((line isa Expr) && (line.head === :(::))), lines)
-    args = map(x->x.args, field_lines)
+    args = map(x -> x.args, field_lines)
     vars = first.(args)
     var_types = last.(args)
     constructor_params = _get_constructor_params(type_params, var_types)
@@ -137,7 +141,7 @@ function _make_constructor(struct_name, type_params, type_params_full, lines)
 
     if length(type_params) == length(type_params_full) && all(type_params .== type_params_full)
         return Expr(:block)
-    elseif length(constructor_params)==0
+    elseif length(constructor_params) == 0
         return :(
             function $struct_name($(field_lines...)) where {$(type_params_full...)}
                 return new{$(new_params...)}($(vars...))
@@ -153,7 +157,7 @@ function _make_constructor(struct_name, type_params, type_params_full, lines)
 end
 
 
-# Get the parameters that are unmatched to variables and need to be annoted in the constructor
+# Get the parameters that are unmatched to variables and need to be annotated in the constructor
 function _get_constructor_params(type_params, var_types)
     subparams = _get_subparams(type_params)
     type_params = _strip_super(type_params)
@@ -189,8 +193,10 @@ function _parse_head(head::Expr)
     elseif head.head === :(<:)
         super = head.args[2]
         struct_name, type_params = _parse_head(head.args[1])
+    else
+        error("Invalid usage of @concrete.")
     end
-    
+
     return (struct_name, type_params, super)
 end
 
@@ -207,23 +213,78 @@ function _parse_line(line::Expr)
     if line.head === :const
         line, annotation = _parse_line(line.args[1])
         return (Expr(:const, line), annotation)
-    elseif line.head === :(=)
+    end
+
+    assignment = line.head === :(=)
+    annotation = nothing
+    val = nothing
+    if assignment
         val = line.args[2]
         line, annotation = _parse_line(line.args[1])
-        return (:($(out[1])=$val), out[2])
-    elseif line isa Expr && line.head === :(<:)
+    end
+
+    out = if line isa Expr && line.head === :(<:)
         field = line.args[1]
         T = line.args[2]
         sym = Symbol(:__T_, field)
-        return (:($field::$sym), :($sym<:$T))
+        (:($field::$sym), :($sym <: $T))
     else
-        return (line, nothing)
+        (line, annotation)
     end
+
+    return if assignment
+        (:($(out[1]) = $val), out[2])
+    else
+        out
+    end
+
+
+    # if (T isa Symbol && isdefined(Base.Main, T) && !isconcretetype(Base.eval(Base.Main, T))) || T isa Expr
+    #     sym = Symbol("__T_" * string(field))
+    #     return (:($field::$sym), :($sym<:$T))
+    # else
+    #     return (line, nothing)
+    # end
 end
 function _parse_line(line::Symbol)
     T = Symbol("__T_" * string(line))
     return (:($line::$T), T)
 end
 
+# find the struct def in case its encapsuled in other macros
+# returns full_original_expression, struct_definition_expr
+function _find_struct_def(expr; tl_expr = expr)
+    if expr.head == :struct
+        return tl_expr, expr
+    elseif expr.head == :macrocall
+        return _find_struct_def(expr.args[3]; tl_expr = tl_expr)
+    end
+    return error("Invalid usage of @concrete.")
+end
+
+# finds where the struct is defined in original_expr and plugs in struct_expr
+function _apply_original_expr(original_expr, struct_expr)
+    if original_expr.head == :struct
+        original_expr.args = struct_expr.args
+    elseif original_expr.head == :macrocall
+        original_expr.args[3] = _apply_original_expr(original_expr.args[3], struct_expr)
+    else
+        error("Unsupported expression.")
+    end
+    return original_expr
+end
+
+using PrecompileTools: @compile_workload, @setup_workload
+
+@setup_workload begin
+    @compile_workload begin
+        expression = quote
+            @concrete struct PrecompileExample
+                value
+            end
+        end
+        macroexpand(@__MODULE__, expression)
+    end
+end
 
 end
