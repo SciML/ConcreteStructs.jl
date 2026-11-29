@@ -108,21 +108,9 @@ function _concretize(expr)
 
     is_mutable = expr.args[1]
     struct_name, type_params, super = _parse_head(expr.args[2])
-    declarations = expr.args[3].args
-    bare_const_fields = _is_bare_const_field.(declarations)
-    line_tuples = map(declarations, bare_const_fields) do line, bare_const
-        return bare_const ? (line, nothing) : _parse_line(line)
-    end
-    fields_only = all(_is_field_or_metadata ∘ first, line_tuples)
-    # Keep Julia's native constructors when bare const fields alone would add parameters.
-    # A body macro or inner constructor may also rely on the existing parameter list.
-    if fields_only && any(bare_const_fields) && any(!isnothing ∘ last, line_tuples)
-        line_tuples = map(declarations, bare_const_fields, line_tuples) do line, bare_const, parsed
-            return bare_const ? _parse_line(line) : parsed
-        end
-    end
-    lines = first.(line_tuples)
-    type_params_full = (type_params..., filter(!isnothing, last.(line_tuples))...)
+    # Keep constructor arguments separate from the original field declarations.
+    lines, annotations, constructor_lines = _parse_declarations(expr.args[3].args)
+    type_params_full = (type_params..., filter(x -> x !== nothing, annotations)...)
 
     struct_type = if length(type_params_full) == 0
         struct_name
@@ -131,11 +119,8 @@ function _concretize(expr)
     end
 
     head = Expr(:(<:), struct_type, super)
-    body = Expr(:block, lines...)
-    # Leave constructor dispatch to Julia when the body can supply its own methods.
-    if fields_only
-        push!(body.args, _make_constructor(struct_name, type_params, type_params_full, lines))
-    end
+    constructor_expr = isnothing(constructor_lines) ? Expr(:block) : _make_constructor(struct_name, type_params, type_params_full, constructor_lines)
+    body = Expr(:block, lines..., constructor_expr)
     struct_expr = Expr(:struct, is_mutable, head, body)
 
     struct_expr = _apply_original_expr(original_expr, struct_expr)
@@ -144,6 +129,66 @@ function _concretize(expr)
 end
 
 
+# Make the inner constructor function
+function _make_constructor(struct_name, type_params, type_params_full, lines)
+    lines = map(line -> line isa Expr && line.head == :(=) ? line.args[1] : line, lines)
+    field_lines = filter(line -> ((line isa Expr) && (line.head === :(::))), lines)
+    args = map(x -> x.args, field_lines)
+    vars = first.(args)
+    var_types = last.(args)
+    constructor_params = _get_constructor_params(type_params, var_types)
+    new_params = _strip_super(type_params_full)
+
+    if length(type_params) == length(type_params_full) && all(type_params .== type_params_full)
+        return Expr(:block)
+    elseif length(constructor_params) == 0
+        return :(
+            function $struct_name($(field_lines...)) where {$(type_params_full...)}
+                return new{$(new_params...)}($(vars...))
+            end
+        )
+    else
+        return :(
+            function $struct_name{$(constructor_params...)}($(field_lines...)) where {$(type_params_full...)}
+                return new{$(new_params...)}($(vars...))
+            end
+        )
+    end
+end
+
+
+function _parse_declarations(declarations)
+    if !any(_is_const_field, declarations)
+        parsed = _parse_line.(declarations)
+        lines = first.(parsed)
+        return lines, last.(parsed), lines
+    end
+
+    bare_const_fields = map(line -> _is_const_field(line) && _unwrap_field(line) isa Symbol, declarations)
+    parsed = map(declarations, bare_const_fields) do line, bare_const
+        return bare_const ? (line, nothing) : _parse_line(line)
+    end
+    fields_only = all(_is_field_or_metadata ∘ first, parsed)
+    # Keep Julia's native constructors when bare const fields alone would add parameters.
+    # A body macro or inner constructor may also rely on the existing parameter list.
+    if fields_only && any(bare_const_fields) && any(!isnothing ∘ last, parsed)
+        parsed = map(declarations, bare_const_fields, parsed) do line, bare_const, decl
+            return bare_const ? _parse_line(line) : decl
+        end
+    end
+    lines = first.(parsed)
+    # Leave constructor dispatch to Julia when the body can supply its own methods.
+    constructor_lines = fields_only ? _unwrap_field.(lines) : nothing
+    return lines, last.(parsed), constructor_lines
+end
+
+function _is_const_field(line)
+    if Base.isexpr(line, :(=))
+        line = first(line.args)
+    end
+    return Base.isexpr(line, :const)
+end
+
 function _unwrap_field(line)
     while line isa Expr && line.head in (:const, :(=))
         line = first(line.args)
@@ -151,44 +196,10 @@ function _unwrap_field(line)
     return line
 end
 
-function _is_bare_const_field(line)
-    if Base.isexpr(line, :(=))
-        line = first(line.args)
-    end
-    return Base.isexpr(line, :const) && _unwrap_field(line) isa Symbol
-end
-
 _is_field_or_metadata(::Union{LineNumberNode, String}) = true
 function _is_field_or_metadata(line)
     field = _unwrap_field(line)
     return field isa Symbol || (Base.isexpr(field, :(::), 2) && first(field.args) isa Symbol)
-end
-
-
-# Make the inner constructor function
-function _make_constructor(struct_name, type_params, type_params_full, lines)
-    if length(type_params) == length(type_params_full) && all(type_params .== type_params_full)
-        return Expr(:block)
-    end
-
-    field_lines = Expr[]
-    for line in lines
-        field = _unwrap_field(line)
-        if Base.isexpr(field, :(::), 2) && first(field.args) isa Symbol
-            push!(field_lines, field)
-        end
-    end
-    args = getproperty.(field_lines, :args)
-    vars = first.(args)
-    var_types = last.(args)
-    constructor_params = _get_constructor_params(type_params, var_types)
-    new_params = _strip_super(type_params_full)
-    constructor_name = isempty(constructor_params) ? struct_name : Expr(:curly, struct_name, constructor_params...)
-    return :(
-        function $constructor_name($(field_lines...)) where {$(type_params_full...)}
-            return new{$(new_params...)}($(vars...))
-        end
-    )
 end
 
 

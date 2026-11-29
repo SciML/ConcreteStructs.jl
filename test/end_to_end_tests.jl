@@ -119,6 +119,26 @@ kwdef = KWDef(d = "hi", e = 2.0, f = 1 // 2)
 @test @capture_out(show(stdout, hanging_type_param)) == "HangingTypeParam{true}(1, 2.0)"
 @test @capture_out(show(stdout, MIME("text/plain"), ArgsTerse)) == "ArgsTerse"
 
+macro mark_body()
+    return Expr(:block)
+end
+
+@concrete mutable struct Marked{Flag}
+    data
+    @mark_body
+end
+
+@concrete terse mutable struct WithZero{Flag}
+    data
+    WithZero{Flag}() where {Flag} = new{Flag, Int}(0)
+end
+
+@testset "Const-free constructors with an authored body" begin
+    @test Marked{true}(5).data === 5
+    @test WithZero{true}(5).data === 5
+    @test WithZero{true}().data === 0
+end
+
 macro make_const_inner(name)
     return esc(:($name(value::T) where {T} = new{T}(:key, value)))
 end
@@ -272,11 +292,13 @@ end
         @test (typed.token, typed.payload) === (:ok, 1)
         @test_throws ArgumentError CheckedTypedConst(:bad, 1)
         @test_throws ArgumentError CheckedTypedConst(token = :bad)
+        @test_throws MethodError CheckedTypedConst(:bad)
 
         bare = CheckedBareConst{true}(:ok, 1.5)
         @test typeof(bare) === CheckedBareConst{true, Float64}
         @test (bare.token, bare.payload) === (:ok, 1.5)
         @test_throws ArgumentError CheckedBareConst{true}(:bad, 1)
+        @test_throws MethodError CheckedBareConst{true}(:bad)
     end
 
     @testset "Computed field types use Julia's constructor semantics" begin
