@@ -136,6 +136,22 @@ kwdef = KWDef(d = "hi", e = 2.0, f = 1 // 2)
         writable
     end
 
+    @concrete mutable struct ConstInner{T}
+        const token
+        value::T
+        ConstInner(value::T) where {T} = new{T}(:key, value)
+    end
+
+    @concrete mutable struct ConstConverts
+        const token
+        value::Int
+    end
+
+    @concrete mutable struct ParametricConstConverts{T}
+        const token
+        value::T
+    end
+
     @testset "Mutable const fields with defaults" begin
         defaults = ConstDefaults()
         @test typeof(defaults) === ConstDefaults{String, Int, Float64}
@@ -154,5 +170,22 @@ kwdef = KWDef(d = "hi", e = 2.0, f = 1 // 2)
         terse = ConstTerse{true}(:fixed, 2)
         @test typeof(terse) === ConstTerse{true, Symbol, Int}
         @test (terse.fixed, terse.writable) === (:fixed, 2)
+    end
+
+    @testset "User-defined inner constructor with a const field" begin
+        value = ConstInner(2)
+        @test typeof(value) === ConstInner{Int}
+        @test (value.token, value.value) === (:key, 2)
+        @test_throws MethodError ConstInner(:key, 2)
+    end
+
+    @testset "Converting positional constructors with const fields" begin
+        value = ConstConverts(:key, 2.0)
+        @test typeof(value) === ConstConverts{Symbol}
+        @test (value.token, value.value) === (:key, 2)
+
+        explicit = ParametricConstConverts{Int}(:key, 2.0)
+        @test typeof(explicit) === ParametricConstConverts{Int, Symbol}
+        @test (explicit.token, explicit.value) === (:key, 2)
     end
 end

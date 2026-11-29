@@ -108,9 +108,19 @@ function _concretize(expr)
 
     is_mutable = expr.args[1]
     struct_name, type_params, super = _parse_head(expr.args[2])
-    line_tuples = _parse_line.(expr.args[3].args)
+    declarations = expr.args[3].args
+    bare_const_fields = _is_bare_const_field.(declarations)
+    has_bare_const = any(bare_const_fields)
+    has_inner_constructor = has_bare_const && any(_is_inner_constructor, declarations)
+    line_tuples = map(declarations, bare_const_fields) do line, bare_const
+        return has_inner_constructor && bare_const ? (line, nothing) : _parse_line(line)
+    end
     lines = first.(line_tuples)
-    type_params_full = (type_params..., filter(x -> x !== nothing, last.(line_tuples))...)
+    annotations = last.(line_tuples)
+    type_params_full = (type_params..., filter(!isnothing, annotations)...)
+    # Julia previously supplied default constructors when no other fields needed parameters.
+    preserve_conversion = has_bare_const && !has_inner_constructor &&
+        all(isnothing(annotation) || bare_const for (annotation, bare_const) in zip(annotations, bare_const_fields))
 
     struct_type = if length(type_params_full) == 0
         struct_name
@@ -119,7 +129,7 @@ function _concretize(expr)
     end
 
     head = Expr(:(<:), struct_type, super)
-    constructor_expr = _make_constructor(struct_name, type_params, type_params_full, lines)
+    constructor_expr = _make_constructor(struct_name, type_params, type_params_full, lines; preserve_conversion)
     body = Expr(:block, lines..., constructor_expr)
     struct_expr = Expr(:struct, is_mutable, head, body)
 
@@ -129,35 +139,85 @@ function _concretize(expr)
 end
 
 
-# Make the inner constructor function
-function _make_constructor(struct_name, type_params, type_params_full, lines)
-    declarations = map(lines) do line
-        while line isa Expr && line.head in (:const, :(=))
-            line = line.args[1]
-        end
-        return line
+function _unwrap_field(line)
+    while line isa Expr && line.head in (:const, :(=))
+        line = first(line.args)
     end
-    field_lines = filter(line -> ((line isa Expr) && (line.head === :(::))), declarations)
-    args = map(x -> x.args, field_lines)
+    return line
+end
+
+function _is_bare_const_field(line)
+    if Base.isexpr(line, :(=))
+        line = first(line.args)
+    end
+    return Base.isexpr(line, :const) && _unwrap_field(line) isa Symbol
+end
+
+_is_inner_constructor(line) = false
+function _is_inner_constructor(line::Expr)
+    if line.head in (:block, :if)
+        return any(_is_inner_constructor, line.args)
+    elseif line.head === :macrocall
+        return any(_is_inner_constructor, @view line.args[3:end])
+    elseif line.head in (:function, :(=))
+        signature = first(line.args)
+        while signature isa Expr && signature.head in (:where, :(::))
+            signature = first(signature.args)
+        end
+        return Base.isexpr(signature, :call)
+    end
+    return false
+end
+
+
+# Make the inner constructor function
+function _make_constructor(struct_name, type_params, type_params_full, lines; preserve_conversion = false)
+    if length(type_params) == length(type_params_full) && all(type_params .== type_params_full)
+        return Expr(:block)
+    end
+
+    field_lines = Expr[]
+    for line in lines
+        field = _unwrap_field(line)
+        if field isa Symbol
+            push!(field_lines, :($field::$Any))
+        elseif Base.isexpr(field, :(::))
+            push!(field_lines, field)
+        end
+    end
+    args = getproperty.(field_lines, :args)
     vars = first.(args)
     var_types = last.(args)
     constructor_params = _get_constructor_params(type_params, var_types)
     new_params = _strip_super(type_params_full)
+    constructor_name = isempty(constructor_params) ? struct_name : Expr(:curly, struct_name, constructor_params...)
+    constructor = :(
+        function $constructor_name($(field_lines...)) where {$(type_params_full...)}
+            return new{$(new_params...)}($(vars...))
+        end
+    )
 
-    if length(type_params) == length(type_params_full) && all(type_params .== type_params_full)
-        return Expr(:block)
-    elseif length(constructor_params) == 0
-        return :(
-            function $struct_name($(field_lines...)) where {$(type_params_full...)}
-                return new{$(new_params...)}($(vars...))
-            end
-        )
-    else
-        return :(
-            function $struct_name{$(constructor_params...)}($(field_lines...)) where {$(type_params_full...)}
-                return new{$(new_params...)}($(vars...))
-            end
-        )
+    preserve_conversion || return constructor
+
+    inferred_params = type_params_full[(length(type_params) + 1):end]
+    conversion_args = [type in inferred_params ? field : var for (type, field, var) in zip(var_types, field_lines, vars)]
+    conversion_name = isempty(type_params) ? struct_name : Expr(:curly, struct_name, _strip_super(type_params)...)
+    converting_constructor = :(
+        function $conversion_name($(conversion_args...)) where {$(type_params_full...)}
+            return new{$(new_params...)}($(vars...))
+        end
+    )
+    if !isempty(type_params)
+        return conversion_name == constructor_name ? converting_constructor : Expr(:block, constructor, converting_constructor)
+    end
+
+    # Like Julia's default, omit the fallback if the typed method already accepts every input.
+    explicit_types = Expr(:tuple, filter(type -> type ∉ inferred_params, var_types)...)
+    return quote
+        $constructor
+        if $any(type -> $(!==)(type, $Any), $explicit_types)
+            $converting_constructor
+        end
     end
 end
 

@@ -1,4 +1,4 @@
-using ConcreteStructs: _parse_head, _parse_struct_def, _parse_line
+using ConcreteStructs: @concrete, _parse_head, _parse_struct_def, _parse_line
 using ConcreteStructs: _strip_super, _get_subparams, _get_constructor_params
 using Test
 
@@ -32,7 +32,19 @@ const_variable = Expr(:const, :a)
     @test _parse_line(annotated_assignment)[2] === nothing
     @test _parse_line(subtype_annotated_assignment)[1].head == :(=)
     @test _parse_line(subtype_annotated_assignment)[2].args[2] == :Real
-    @test _parse_line(const_variable)[1].head == :const
+    @test _parse_line(const_variable) == (Expr(:const, :(a::__T_a)), :__T_a)
+end
+
+@testset "Parsing const fields with an inner constructor" begin
+    declaration = @macroexpand @concrete mutable struct ConstWithInner{T}
+        const a
+        b::T
+        function ConstWithInner(b::T) where {T}
+            return new{T}(:key, b)
+        end
+    end
+    @test declaration.args[2] == :(ConstWithInner{T} <: Any)
+    @test const_variable in declaration.args[3].args
 end
 
 @testset "_parse_struct_def" begin
