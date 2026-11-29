@@ -1,0 +1,93 @@
+(:struct, false, (:<:, (:curly, :Inferred, :__T_data), :Any), (:block,
+    :(#= none:2 =#),
+    (:(::), :data, :__T_data),
+    (:function, (:where, (:call, :Inferred, (:(::), :data, :__T_data)), :__T_data), (:block,
+        :(#= ConcreteStructs.jl:146 =#),
+        :(#= ConcreteStructs.jl:147 =#),
+        (:return, (:call, (:curly, :new, :__T_data), :data))
+      ))
+  ))
+---
+(:struct, true, (:<:, (:curly, :Marked, :Flag, :__T_data), :Any), (:block,
+    :(#= none:2 =#),
+    (:(::), :data, :__T_data),
+    :(#= none:3 =#),
+    (:macrocall, Symbol("@mark_body"), :(#= none:3 =#)),
+    (:function, (:where, (:call, (:curly, :Marked, :Flag), (:(::), :data, :__T_data)), :Flag, :__T_data), (:block,
+        :(#= ConcreteStructs.jl:152 =#),
+        :(#= ConcreteStructs.jl:153 =#),
+        (:return, (:call, (:curly, :new, :Flag, :__T_data), :data))
+      ))
+  ))
+---
+(:struct, true, (:<:, (:curly, :WithZero, :Flag, :__T_data), :Any), (:block,
+    :(#= none:2 =#),
+    (:(::), :data, :__T_data),
+    :(#= none:3 =#),
+    (:(=), (:where, (:call, (:curly, :WithZero, :Flag)), :Flag), (:block,
+        :(#= none:3 =#),
+        (:call, (:curly, :new, :Flag, :Int), 0)
+      )),
+    (:function, (:where, (:call, (:curly, :WithZero, :Flag), (:(::), :data, :__T_data)), :Flag, :__T_data), (:block,
+        :(#= ConcreteStructs.jl:152 =#),
+        :(#= ConcreteStructs.jl:153 =#),
+        (:return, (:call, (:curly, :new, :Flag, :__T_data), :data))
+      ))
+  ))
+---
+(:block,
+  :(#= ConcreteStructs.jl:86 =#),
+  (:macrocall, (:., Base, (:quote, #QuoteNode
+        Symbol("@__doc__")
+      )), :(#= ConcreteStructs.jl:86 =#), (:macrocall, (:., :Base, (:quote, #QuoteNode
+          Symbol("@kwdef")
+        )), :(#= none:1 =#), (:struct, true, (:<:, (:curly, :TerseDefaults, :Flag, :__T_data, (:<:, :__T_bounded, :Real)), :Any), (:block,
+          :(#= none:2 =#),
+          (:(=), (:(::), :data, :__T_data), 5),
+          :(#= none:3 =#),
+          (:(=), (:(::), :bounded, :__T_bounded), 1.5),
+          (:function, (:where, (:call, (:curly, :TerseDefaults, :Flag), (:(::), :data, :__T_data), (:(::), :bounded, :__T_bounded)), :Flag, :__T_data, (:<:, :__T_bounded, :Real)), (:block,
+              :(#= ConcreteStructs.jl:152 =#),
+              :(#= ConcreteStructs.jl:153 =#),
+              (:return, (:call, (:curly, :new, :Flag, :__T_data, :__T_bounded), :data, :bounded))
+            ))
+        )))),
+  :(#= ConcreteStructs.jl:87 =#),
+  (:function, (:call, (:., :Base, (:quote, #QuoteNode
+          :show
+        )), (:(::), :io, :IO), (:(::), :T, (:curly, :Type, (:<:, :TerseDefaults)))), (:block,
+      :(#= ConcreteStructs.jl:87 =#),
+      :(#= ConcreteStructs.jl:88 =#),
+      (:return, (:if, (:call, :isa, :T, :UnionAll), (:block,
+            :(#= ConcreteStructs.jl:89 =#),
+            (:call, :print, :io, "TerseDefaults")
+          ), (:block,
+            :(#= ConcreteStructs.jl:91 =#),
+            (:call, :print, :io, (:call, :*, "TerseDefaults", "{", (:call, :join, (:ref, (:., :T, (:quote, #QuoteNode
+                        :parameters
+                      )), (:call, :(:), 1, 1)), ","), "}"))
+          )))
+    )),
+  :(#= ConcreteStructs.jl:94 =#),
+  (:function, (:call, (:., :Base, (:quote, #QuoteNode
+          :show
+        )), (:(::), :io, :IO), (:(::), (:macrocall, Symbol("@MIME_str"), :(#= ConcreteStructs.jl:94 =#), "text/plain")), (:(::), :T, (:curly, :Type, (:<:, :TerseDefaults)))), (:block,
+      :(#= ConcreteStructs.jl:94 =#),
+      :(#= ConcreteStructs.jl:95 =#),
+      (:if, (:call, :isa, :T, :UnionAll), (:block,
+          :(#= ConcreteStructs.jl:96 =#),
+          (:return, (:call, :print, :io, "TerseDefaults"))
+        ), (:block,
+          :(#= ConcreteStructs.jl:98 =#),
+          (:return, (:call, :print, :io, (:call, :*, "TerseDefaults", "{", (:call, :join, (:., :T, (:quote, #QuoteNode
+                      :parameters
+                    )), ","), "}")))
+        ))
+    ))
+)
+---
+(:struct, false, (:<:, :AlreadyTyped, :Any), (:block,
+    :(#= none:2 =#),
+    (:(::), :data, :Int),
+    (:block,)
+  ))
