@@ -128,6 +128,7 @@ end
         const fixed::T = "fixed"
         writable = 1
         bounded <: Real = 2.5
+        const bounded_const <: Real = 1.5
     end
 
     @concrete mutable struct ConstArity
@@ -167,6 +168,30 @@ end
         @make_const_inner ConstMacroInner
     end
 
+    Base.@kwdef @concrete mutable struct CheckedTypedConst
+        const token::Symbol = :ok
+        payload = 1
+        function CheckedTypedConst(token::Symbol, payload)
+            token === :ok || throw(ArgumentError("invalid token"))
+            return new{typeof(payload)}(token, payload)
+        end
+    end
+
+    @concrete terse mutable struct CheckedBareConst{Flag}
+        const token
+        payload
+        function CheckedBareConst{Flag}(token, payload) where {Flag}
+            token === :ok || throw(ArgumentError("invalid token"))
+            return new{Flag, typeof(payload)}(token, payload)
+        end
+    end
+
+    @concrete mutable struct ConstMacroInferred
+        const token
+        value
+        @make_const_inner ConstMacroInferred
+    end
+
     const computed_field_type_calls = Ref(0)
     computed_field_type() = isodd(computed_field_type_calls[] += 1) ? Any : Int
 
@@ -184,8 +209,11 @@ end
 
     @testset "Mutable const fields with defaults" begin
         defaults = ConstDefaults()
-        @test typeof(defaults) === ConstDefaults{String, Int, Float64}
+        @test typeof(defaults) === ConstDefaults{String, Int, Float64, Float64}
         @test (defaults.fixed, defaults.writable, defaults.bounded) === ("fixed", 1, 2.5)
+        @test defaults.bounded_const === 1.5
+        @test fieldtype(typeof(defaults), :bounded_const) === Float64
+        @test_throws MethodError ConstDefaults(bounded_const = :invalid)
         @test_throws ErrorException defaults.fixed = "replacement"
         @test defaults.fixed === "fixed"
         defaults.writable = 2
@@ -230,6 +258,25 @@ end
         value = ConstMacroInner(2)
         @test typeof(value) === ConstMacroInner{Int}
         @test (value.token, value.value) === (:key, 2)
+
+        inferred = ConstMacroInferred(2)
+        @test typeof(inferred) === ConstMacroInferred{Int}
+        @test (inferred.token, inferred.value) === (:key, 2)
+        @test length(methods(ConstMacroInferred)) == 1
+        @test_throws MethodError ConstMacroInferred(:key, 2)
+    end
+
+    @testset "User constructors keep validation with inferred fields" begin
+        typed = CheckedTypedConst(:ok, 1)
+        @test typeof(typed) === CheckedTypedConst{Int}
+        @test (typed.token, typed.payload) === (:ok, 1)
+        @test_throws ArgumentError CheckedTypedConst(:bad, 1)
+        @test_throws ArgumentError CheckedTypedConst(token = :bad)
+
+        bare = CheckedBareConst{true}(:ok, 1.5)
+        @test typeof(bare) === CheckedBareConst{true, Float64}
+        @test (bare.token, bare.payload) === (:ok, 1.5)
+        @test_throws ArgumentError CheckedBareConst{true}(:bad, 1)
     end
 
     @testset "Computed field types use Julia's constructor semantics" begin

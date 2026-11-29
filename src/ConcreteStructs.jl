@@ -113,10 +113,10 @@ function _concretize(expr)
     line_tuples = map(declarations, bare_const_fields) do line, bare_const
         return bare_const ? (line, nothing) : _parse_line(line)
     end
+    fields_only = all(_is_field_or_metadata ∘ first, line_tuples)
     # Keep Julia's native constructors when bare const fields alone would add parameters.
     # A body macro or inner constructor may also rely on the existing parameter list.
-    if any(bare_const_fields) && any(!isnothing ∘ last, line_tuples) &&
-            all(_is_field_or_metadata ∘ first, line_tuples)
+    if fields_only && any(bare_const_fields) && any(!isnothing ∘ last, line_tuples)
         line_tuples = map(declarations, bare_const_fields, line_tuples) do line, bare_const, parsed
             return bare_const ? _parse_line(line) : parsed
         end
@@ -131,8 +131,11 @@ function _concretize(expr)
     end
 
     head = Expr(:(<:), struct_type, super)
-    constructor_expr = _make_constructor(struct_name, type_params, type_params_full, lines)
-    body = Expr(:block, lines..., constructor_expr)
+    body = Expr(:block, lines...)
+    # Leave constructor dispatch to Julia when the body can supply its own methods.
+    if fields_only
+        push!(body.args, _make_constructor(struct_name, type_params, type_params_full, lines))
+    end
     struct_expr = Expr(:struct, is_mutable, head, body)
 
     struct_expr = _apply_original_expr(original_expr, struct_expr)
@@ -171,9 +174,7 @@ function _make_constructor(struct_name, type_params, type_params_full, lines)
     field_lines = Expr[]
     for line in lines
         field = _unwrap_field(line)
-        if field isa Symbol
-            push!(field_lines, :($field::$Any))
-        elseif Base.isexpr(field, :(::), 2) && first(field.args) isa Symbol
+        if Base.isexpr(field, :(::), 2) && first(field.args) isa Symbol
             push!(field_lines, field)
         end
     end
