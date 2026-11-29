@@ -112,8 +112,47 @@ kwdef = KWDef(d = "hi", e = 2.0, f = 1 // 2)
 @test typeof(fully_parameterized.a) |> isconcretetype
 @test eltype(parameterized_subtyped.b) === typeof(parameterized_subtyped.c)
 @test typeof(kwdef) |> isconcretetype
+@test (kwdef.a, kwdef.b, kwdef.c) === ("ayyy", 4.0, 3)
 
 @test @capture_out(show(stdout, MIME("text/plain"), typeof(fully_parameterized))) == "FullyParameterized{typeof(sin)}"
 @test @capture_out(show(stdout, FullyParameterized)) == "FullyParameterized"
 @test @capture_out(show(stdout, hanging_type_param)) == "HangingTypeParam{true}(1, 2.0)"
 @test @capture_out(show(stdout, MIME("text/plain"), ArgsTerse)) == "ArgsTerse"
+
+@static if VERSION >= v"1.8"
+    Base.@kwdef @concrete mutable struct ConstDefaults{T}
+        const fixed::T = "fixed"
+        writable = 1
+        bounded <: Real = 2.5
+    end
+
+    @concrete mutable struct ConstArity
+        const fixed::String
+        writable
+    end
+
+    @concrete terse mutable struct ConstTerse{Flag}
+        const fixed
+        writable
+    end
+
+    @testset "Mutable const fields with defaults" begin
+        defaults = ConstDefaults()
+        @test typeof(defaults) === ConstDefaults{String, Int, Float64}
+        @test (defaults.fixed, defaults.writable, defaults.bounded) === ("fixed", 1, 2.5)
+        @test_throws ErrorException defaults.fixed = "replacement"
+        @test defaults.fixed === "fixed"
+        defaults.writable = 2
+        @test defaults.writable === 2
+    end
+
+    @testset "Positional constructors with const fields" begin
+        @test_throws MethodError ConstArity("short call")
+        value = ConstArity("fixed", 1)
+        @test (value.fixed, value.writable) === ("fixed", 1)
+
+        terse = ConstTerse{true}(:fixed, 2)
+        @test typeof(terse) === ConstTerse{true, Symbol, Int}
+        @test (terse.fixed, terse.writable) === (:fixed, 2)
+    end
+end

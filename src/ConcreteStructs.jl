@@ -131,8 +131,13 @@ end
 
 # Make the inner constructor function
 function _make_constructor(struct_name, type_params, type_params_full, lines)
-    lines = map(line -> line isa Expr && line.head == :(=) ? line.args[1] : line, lines)
-    field_lines = filter(line -> ((line isa Expr) && (line.head === :(::))), lines)
+    declarations = map(lines) do line
+        while line isa Expr && line.head in (:const, :(=))
+            line = line.args[1]
+        end
+        return line
+    end
+    field_lines = filter(line -> ((line isa Expr) && (line.head === :(::))), declarations)
     args = map(x -> x.args, field_lines)
     vars = first.(args)
     var_types = last.(args)
