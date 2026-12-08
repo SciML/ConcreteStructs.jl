@@ -12,7 +12,7 @@ f4 = Foo4(zeros(1))
     y
 end
 f5 = Foo5(zeros(1), 2)
-@test typeof(f5) === Foo5{Float64, Int64}
+@test typeof(f5) === Foo5{Float64, Int}
 
 Base.@kwdef @concrete struct Foo6{T}
     x <: Vector{T} = zeros(1)
