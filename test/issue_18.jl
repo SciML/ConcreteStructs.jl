@@ -30,3 +30,29 @@ end
 @test typeof(Foo7{Int, Int}()) === Foo7{Int, Int}
 @test typeof(Foo7(y = zeros(2))) === Foo7{Float64, Vector{Float64}}
 @test typeof(Foo7{Int, Vector{Int}}(x = zeros(2), y = zeros(2))) === Foo7{Int, Vector{Int}}
+
+Base.@kwdef @concrete struct InnerKeyword{T}
+    x::T = 1.5
+    y = 2
+    InnerKeyword(x, y, ::Val{:custom}) = new{typeof(x), typeof(y)}(2x, 2y)
+end
+inner_keyword = InnerKeyword(y = 4)
+@test typeof(inner_keyword) === InnerKeyword{Float64, Int}
+@test (inner_keyword.x, inner_keyword.y) === (1.5, 4)
+inner_keyword_full = InnerKeyword{Float64, Int}(y = 4)
+@test (inner_keyword_full.x, inner_keyword_full.y) === (1.5, 4)
+inner_custom = InnerKeyword(1, 3, Val(:custom))
+@test typeof(inner_custom) === InnerKeyword{Int, Int}
+@test (inner_custom.x, inner_custom.y) === (2, 6)
+
+Base.@kwdef @concrete struct OptionalKeyword{T}
+    x::Union{Nothing, T} = nothing
+    y = 2
+end
+optional_partial = OptionalKeyword{Int}(nothing, 2)
+optional_keyword = OptionalKeyword{Int, Int}()
+@test typeof(optional_partial) === OptionalKeyword{Int, Int}
+@test typeof(optional_keyword) === OptionalKeyword{Int, Int}
+@test (optional_partial.x, optional_partial.y) === (nothing, 2)
+@test (optional_keyword.x, optional_keyword.y) === (nothing, 2)
+@test OptionalKeyword(3, 4).x === 3

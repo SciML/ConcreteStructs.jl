@@ -1,5 +1,5 @@
 using ConcreteStructs: _parse_head, _parse_struct_def, _parse_line
-using ConcreteStructs: _strip_super, _get_subparams, _get_constructor_params
+using ConcreteStructs: _strip_super, _get_subparams, _get_constructor_params, _get_partial_params
 using Test
 
 # Test setup
@@ -63,4 +63,11 @@ end
     @test _get_constructor_params([:T], [:T], [:(Vector{T}), :A]) == []
     @test _get_constructor_params([:T], [:T], [:(Vector{Vector{T}}), :A]) == []
     @test _get_constructor_params([:T], [:T, :(A <: Vector{T})], [:A]) == []
+end
+
+@testset "_get_partial_params" begin
+    @test _get_partial_params([:T, :(A <: AbstractVector{T})], [:A, :B]) == []
+    @test _get_partial_params([:iip, :T, :(A <: AbstractVector{T}), :B], [:B]) == [:iip, :A]
+    @test _get_partial_params([:T], [:(Vector{T}), :A]) == [:T]
+    @test _get_partial_params([:T], [:(Union{Nothing, T}), :A]) == [:T]
 end

@@ -129,27 +129,41 @@ function _concretize(expr)
 end
 
 
-# Make the inner constructor function
+# Make the inner constructor functions
 function _make_constructor(struct_name, type_params, type_params_full, lines)
     lines = map(line -> line isa Expr && line.head == :(=) ? line.args[1] : line, lines)
     field_lines = filter(line -> ((line isa Expr) && (line.head === :(::))), lines)
     args = map(x -> x.args, field_lines)
     vars = first.(args)
     var_types = last.(args)
-    constructor_params = _get_constructor_params(type_params, type_params_full, var_types)
-    new_params = _strip_super(type_params_full)
 
     if length(type_params) == length(type_params_full) && all(type_params .== type_params_full)
         return Expr(:block)
-    elseif length(constructor_params) == 0
-        return Expr(:block)
-    else
-        return :(
-            function $struct_name{$(constructor_params...)}($(field_lines...)) where {$(type_params_full...)}
+    end
+
+    new_params = _strip_super(type_params_full)
+    # Julia's default constructors are suppressed by any inner constructor (generated here or
+    # user-written), so the fully parameterized one that `Base.@kwdef` relies on is always defined.
+    constructors = Any[
+        :(
+            function $struct_name{$(new_params...)}($(vars...)) where {$(type_params_full...)}
                 return new{$(new_params...)}($(vars...))
             end
+        ),
+    ]
+    constructor_params = _get_constructor_params(type_params, type_params_full, var_types)
+    partial_params = _get_partial_params(type_params, var_types)
+    for params in unique([constructor_params, partial_params])
+        callee = isempty(params) ? struct_name : :($struct_name{$(params...)})
+        push!(
+            constructors, :(
+                function $callee($(field_lines...)) where {$(type_params_full...)}
+                    return new{$(new_params...)}($(vars...))
+                end
+            )
         )
     end
+    return Expr(:block, constructors...)
 end
 
 
@@ -159,6 +173,13 @@ function _get_constructor_params(type_params, type_params_full, var_types)
     type_params = _strip_super(type_params)
     var_types = [subparams; _strip_super(var_types)]
     return setdiff(type_params, var_types)
+end
+
+
+# Get the parameters that no field type or parameter bound names at its top level
+function _get_partial_params(type_params, var_types)
+    subparams = _get_subparams(type_params)
+    return setdiff(_strip_super(type_params), [subparams; var_types])
 end
 
 
