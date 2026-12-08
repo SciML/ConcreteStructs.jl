@@ -102,6 +102,33 @@ Base.@kwdef @concrete struct KWDef
 end
 kwdef = KWDef(d = "hi", e = 2.0, f = 1 // 2)
 
+@concrete mutable struct ConstTyped
+    const fixed::String
+    writable
+end
+
+@concrete mutable struct ConstBare
+    const fixed
+    writable
+end
+
+@concrete mutable struct ConstExplicit{T}
+    const fixed::T
+    writable
+end
+
+@concrete terse mutable struct ConstHanging{iip}
+    const fixed
+    writable
+end
+
+Base.@kwdef @concrete mutable struct ConstKWDef
+    const a = "ayyy"
+    const b::Float64 = 4.0
+    const c <: Real = 3
+    writable = :yo
+end
+
 
 # Run tests
 @test_throws ErrorException args.a = 2 + im
@@ -112,8 +139,32 @@ kwdef = KWDef(d = "hi", e = 2.0, f = 1 // 2)
 @test typeof(fully_parameterized.a) |> isconcretetype
 @test eltype(parameterized_subtyped.b) === typeof(parameterized_subtyped.c)
 @test typeof(kwdef) |> isconcretetype
+@test (kwdef.a, kwdef.b, kwdef.c) === ("ayyy", 4.0, 3)
 
 @test @capture_out(show(stdout, MIME("text/plain"), typeof(fully_parameterized))) == "FullyParameterized{typeof(sin)}"
 @test @capture_out(show(stdout, FullyParameterized)) == "FullyParameterized"
 @test @capture_out(show(stdout, hanging_type_param)) == "HangingTypeParam{true}(1, 2.0)"
 @test @capture_out(show(stdout, MIME("text/plain"), ArgsTerse)) == "ArgsTerse"
+
+@testset "const fields: $T" for (make, T) in (
+        (() -> ConstTyped("a", 2), ConstTyped{Int}),
+        (() -> ConstBare("a", 2), ConstBare{String, Int}),
+        (() -> ConstExplicit("a", 2), ConstExplicit{String, Int}),
+        (() -> ConstHanging{true}("a", 2), ConstHanging{true, String, Int}),
+    )
+    x = make()
+    @test typeof(x) === T
+    @test (x.fixed, x.writable) === ("a", 2)
+    @test_throws ErrorException x.fixed = "a"
+    x.writable = 3
+    @test (x.fixed, x.writable) === ("a", 3)
+end
+
+@test_throws MethodError ConstTyped("a")
+
+@testset "const fields with keyword defaults" begin
+    x = ConstKWDef()
+    @test typeof(x) === ConstKWDef{String, Int, Symbol}
+    @test (x.a, x.b, x.c, x.writable) === ("ayyy", 4.0, 3, :yo)
+    @test_throws ErrorException x.a = "ayyy"
+end

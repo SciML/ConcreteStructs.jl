@@ -131,6 +131,7 @@ end
 
 # Make the inner constructor function
 function _make_constructor(struct_name, type_params, type_params_full, lines)
+    lines = map(line -> line isa Expr && line.head === :const ? line.args[1] : line, lines)
     lines = map(line -> line isa Expr && line.head == :(=) ? line.args[1] : line, lines)
     field_lines = filter(line -> ((line isa Expr) && (line.head === :(::))), lines)
     args = map(x -> x.args, field_lines)
@@ -216,7 +217,7 @@ function _parse_line(line::Expr)
     elseif line.head === :(=)
         val = line.args[2]
         line, annotation = _parse_line(line.args[1])
-        return (:($(out[1]) = $val), out[2])
+        return (:($line = $val), annotation)
     elseif line isa Expr && line.head === :(<:)
         field = line.args[1]
         T = line.args[2]

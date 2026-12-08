@@ -31,7 +31,7 @@ const_variable = Expr(:const, :a)
     @test _parse_line(annotated_assignment)[2] === nothing
     @test _parse_line(subtype_annotated_assignment)[1].head == :(=)
     @test _parse_line(subtype_annotated_assignment)[2].args[2] == :Real
-    @test _parse_line(const_variable)[1].head == :const
+    @test _parse_line(const_variable) == (Expr(:const, :(a::__T_a)), :__T_a)
 end
 
 @testset "_parse_struct_def" begin
