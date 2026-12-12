@@ -131,8 +131,10 @@ end
 
 # Make the inner constructor function
 function _make_constructor(struct_name, type_params, type_params_full, lines)
-    lines = map(line -> line isa Expr && line.head === :const ? line.args[1] : line, lines)
-    lines = map(line -> line isa Expr && line.head == :(=) ? line.args[1] : line, lines)
+    lines = map(lines) do line
+        line isa Expr && line.head === :const && (line = line.args[1])
+        return line isa Expr && line.head === :(=) ? line.args[1] : line
+    end
     field_lines = filter(line -> ((line isa Expr) && (line.head === :(::))), lines)
     args = map(x -> x.args, field_lines)
     vars = first.(args)
@@ -212,20 +214,39 @@ _parse_struct_def(struct_def::Expr) = (struct_def.args[1], struct_def.args[2:end
 _parse_line(line) = (line, nothing)
 function _parse_line(line::Expr)
     if line.head === :const
-        line, annotation = _parse_line(line.args[1])
-        return (Expr(:const, line), annotation)
-    elseif line.head === :(=)
+        out = _parse_line(line.args[1])
+        return (Expr(:const, out[1]), out[2])
+    end
+    assignment = line.head === :(=)
+    annotation = nothing
+    val = nothing
+    if assignment
         val = line.args[2]
         line, annotation = _parse_line(line.args[1])
-        return (:($line = $val), annotation)
-    elseif line isa Expr && line.head === :(<:)
+    end
+
+    out = if line isa Expr && line.head === :(<:)
         field = line.args[1]
         T = line.args[2]
         sym = Symbol(:__T_, field)
-        return (:($field::$sym), :($sym <: $T))
+        (:($field::$sym), :($sym <: $T))
     else
-        return (line, nothing)
+        (line, annotation)
     end
+
+    return if assignment
+        (:($(out[1]) = $val), out[2])
+    else
+        out
+    end
+
+
+    # if (T isa Symbol && isdefined(Base.Main, T) && !isconcretetype(Base.eval(Base.Main, T))) || T isa Expr
+    #     sym = Symbol("__T_" * string(field))
+    #     return (:($field::$sym), :($sym<:$T))
+    # else
+    #     return (line, nothing)
+    # end
 end
 function _parse_line(line::Symbol)
     T = Symbol("__T_" * string(line))
