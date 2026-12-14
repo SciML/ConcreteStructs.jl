@@ -131,6 +131,7 @@ end
 
 # Make the inner constructor functions
 function _make_constructor(struct_name, type_params, type_params_full, lines)
+    user_lines = lines
     lines = map(line -> line isa Expr && line.head == :(=) ? line.args[1] : line, lines)
     field_lines = filter(line -> ((line isa Expr) && (line.head === :(::))), lines)
     args = map(x -> x.args, field_lines)
@@ -142,22 +143,27 @@ function _make_constructor(struct_name, type_params, type_params_full, lines)
     end
 
     new_params = _strip_super(type_params_full)
-    # Julia's default constructors are suppressed by any inner constructor (generated here or
-    # user-written), so the fully parameterized one that `Base.@kwdef` relies on is always defined.
-    constructors = Any[
-        :(
-            function $struct_name{$(new_params...)}($(vars...)) where {$(type_params_full...)}
-                return new{$(new_params...)}($(vars...))
-            end
-        ),
-    ]
-    constructor_params = _get_constructor_params(type_params, type_params_full, var_types)
-    partial_params = _get_partial_params(type_params, var_types)
-    for params in unique([constructor_params, partial_params])
-        callee = isempty(params) ? struct_name : :($struct_name{$(params...)})
+    constructors = Any[]
+    if !_has_constructor(user_lines, struct_name, length(new_params), length(vars))
         push!(
             constructors, :(
-                function $callee($(field_lines...)) where {$(type_params_full...)}
+                function $struct_name{$(new_params...)}($(vars...)) where {$(type_params_full...)}
+                    return new{$(new_params...)}($(vars...))
+                end
+            )
+        )
+    end
+    inferred_types = [_binding_type(t, _strip_super(type_params)) for t in var_types]
+    constructor_params = _get_constructor_params(type_params, type_params_full, inferred_types)
+    partial_params = _get_partial_params(type_params, var_types)
+    for params in unique([constructor_params, partial_params])
+        _has_constructor(user_lines, struct_name, length(params), length(vars)) && continue
+        callee = isempty(params) ? struct_name : :($struct_name{$(params...)})
+        types = params == constructor_params ? inferred_types : var_types
+        typed_fields = [:($v::$t) for (v, t) in zip(vars, types)]
+        push!(
+            constructors, :(
+                function $callee($(typed_fields...)) where {$(type_params_full...)}
                     return new{$(new_params...)}($(vars...))
                 end
             )
@@ -167,12 +173,55 @@ function _make_constructor(struct_name, type_params, type_params_full, lines)
 end
 
 
+function _has_constructor(lines, name, nparams, nargs)
+    for line in lines
+        line isa Expr || continue
+        line.head in (:(=), :function) || continue
+        sig = line.args[1]
+        while sig isa Expr && sig.head === :where
+            sig = sig.args[1]
+        end
+        sig isa Expr && sig.head === :call || continue
+        callee = sig.args[1]
+        ncallee = if callee === name
+            0
+        elseif callee isa Expr && callee.head === :curly && callee.args[1] === name
+            length(callee.args) - 1
+        else
+            continue
+        end
+        positional = countarg -> !(countarg isa Expr && countarg.head === :parameters)
+        ncallee == nparams && count(positional, sig.args[2:end]) == nargs && return true
+    end
+    return false
+end
+
+function _binding_type(t, params)
+    if t isa Expr && t.head === :curly && t.args[1] === :Union
+        needed = intersect(params, _strip_super(t))
+        arms = filter(arm -> isempty(setdiff(needed, _strip_super([arm]))), t.args[2:end])
+        isempty(arms) && return t
+        return length(arms) == 1 ? only(arms) : Expr(:curly, :Union, arms...)
+    end
+    return t
+end
+
+
 # Get the parameters that are unmatched to variables and need to be annotated in the constructor
 function _get_constructor_params(type_params, type_params_full, var_types)
     subparams = _get_subparams(type_params_full)
     type_params = _strip_super(type_params)
-    var_types = [subparams; _strip_super(var_types)]
+    var_types = [subparams; vcat(_inferable_params.(var_types)...)]
     return setdiff(type_params, var_types)
+end
+
+
+function _inferable_params(t)
+    if t isa Expr && t.head === :curly && t.args[1] === :Union
+        arms = _inferable_params.(t.args[2:end])
+        return isempty(arms) ? [] : reduce(intersect, arms)
+    end
+    return _strip_super([t])
 end
 
 

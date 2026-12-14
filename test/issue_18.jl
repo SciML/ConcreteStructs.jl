@@ -56,3 +56,28 @@ optional_keyword = OptionalKeyword{Int, Int}()
 @test (optional_partial.x, optional_partial.y) === (nothing, 2)
 @test (optional_keyword.x, optional_keyword.y) === (nothing, 2)
 @test OptionalKeyword(3, 4).x === 3
+
+Base.@kwdef @concrete struct CustomFull{T}
+    x::T = -3
+    y = 1
+    CustomFull{A, B}(x, y) where {A, B} = new{A, B}(abs(x), y)
+end
+@test CustomFull{Int, Int}(-3, 1).x === 3
+@test CustomFull{Int, Int}().x === 3
+
+@concrete struct CustomInferred{T}
+    x::Vector{T}
+    y
+    function CustomInferred(x::Vector{A}, y::B) where {A, B}
+        return new{A, B}(reverse(x), y)
+    end
+end
+@test CustomInferred([1, 2], :tag).x == [2, 1]
+
+@concrete struct MaybeVectors{T}
+    x::Union{Nothing, Vector{T}}
+    y
+end
+MaybeVectors(x, y) = MaybeVectors{Int}(x, y)
+@test MaybeVectors(nothing, :tag) isa MaybeVectors{Int, Symbol}
+@test MaybeVectors(Float32[1], :tag) isa MaybeVectors{Float32, Symbol}
