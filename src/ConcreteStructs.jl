@@ -108,7 +108,14 @@ function _concretize(expr)
 
     is_mutable = expr.args[1]
     struct_name, type_params, super = _parse_head(expr.args[2])
-    line_tuples = _parse_line.(expr.args[3].args)
+    body_lines = expr.args[3].args
+    concretize_const = !any(_is_const_field, body_lines) ||
+        !any(line -> _is_inner_constructor(line, struct_name), body_lines)
+    line_tuples = if concretize_const
+        _parse_line.(body_lines)
+    else
+        map(line -> _is_const_field(line) ? (line, nothing) : _parse_line(line), body_lines)
+    end
     lines = first.(line_tuples)
     type_params_full = (type_params..., filter(x -> x !== nothing, last.(line_tuples))...)
 
@@ -119,7 +126,9 @@ function _concretize(expr)
     end
 
     head = Expr(:(<:), struct_type, super)
-    constructor_expr = _make_constructor(struct_name, type_params, type_params_full, lines)
+    constructor_expr = _make_constructor(
+        struct_name, type_params, type_params_full, lines, concretize_const
+    )
     body = Expr(:block, lines..., constructor_expr)
     struct_expr = Expr(:struct, is_mutable, head, body)
 
@@ -129,11 +138,49 @@ function _concretize(expr)
 end
 
 
+_is_const_field(line) = line isa Expr && line.head === :const
+
+function _is_inner_constructor(line, struct_name)
+    line isa Expr || return false
+    if line.head === :block
+        return any(entry -> _is_inner_constructor(entry, struct_name), line.args)
+    elseif line.head === :macrocall
+        annotation = line.args[1]
+        if annotation isa Expr && annotation.head === :. && annotation.args[1] === :Base
+            annotation = annotation.args[2]
+            annotation isa QuoteNode && (annotation = annotation.value)
+        end
+        annotation in (Symbol("@inline"), Symbol("@noinline"), Symbol("@propagate_inbounds")) ||
+            return false
+        return _is_inner_constructor(line.args[end], struct_name)
+    end
+    (line.head === :function || line.head === :(=)) || return false
+    signature = line.args[1]
+    while signature isa Expr && (signature.head === :where || signature.head === :(::))
+        signature = signature.args[1]
+    end
+    signature isa Expr && signature.head === :call || return false
+    name = signature.args[1]
+    if name isa Expr && name.head === :(::) && length(name.args) == 1
+        callee_type = only(name.args)
+        callee_type isa Expr && callee_type.head === :curly && length(callee_type.args) == 2 ||
+            return false
+        callee_type.args[1] in (:Type, :(Core.Type), :(Base.Type)) || return false
+        name = callee_type.args[2]
+    end
+    return name === struct_name ||
+        (name isa Expr && name.head === :curly && name.args[1] === struct_name)
+end
+
+
+_without_default(line) = line isa Expr && line.head === :(=) ? line.args[1] : line
+
 # Make the inner constructor function
-function _make_constructor(struct_name, type_params, type_params_full, lines)
-    lines = map(lines) do line
-        line isa Expr && line.head === :const && (line = line.args[1])
-        return line isa Expr && line.head === :(=) ? line.args[1] : line
+function _make_constructor(struct_name, type_params, type_params_full, lines, concretize_const)
+    lines = if concretize_const
+        map(line -> _without_default(_is_const_field(line) ? line.args[1] : line), lines)
+    else
+        map(_without_default, lines)
     end
     field_lines = filter(line -> ((line isa Expr) && (line.head === :(::))), lines)
     args = map(x -> x.args, field_lines)

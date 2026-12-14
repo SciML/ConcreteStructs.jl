@@ -168,3 +168,34 @@ end
     @test (x.a, x.b, x.c, x.writable) === ("ayyy", 4.0, 3, :yo)
     @test_throws ErrorException x.a = "ayyy"
 end
+
+@concrete mutable struct Guarded
+    const limit::Int
+    value
+
+    function Guarded(limit::Int, value::T) where {T}
+        0 <= value <= limit || throw(ArgumentError("out of range"))
+        return new{T}(limit, value)
+    end
+end
+
+guarded = Guarded(3, 2)
+@test (guarded.limit, guarded.value) === (3, 2)
+@test_throws ArgumentError Guarded(3, 4)
+
+@concrete terse mutable struct UserInner
+    const name
+    count::Int
+
+    UserInner(s::AbstractString) = new(String(s), 0)
+end
+
+user_inner = UserInner("name")
+@test (user_inner.name, user_inner.count) === ("name", 0)
+
+@concrete mutable struct InlineTypedInner{T}
+    const name
+    Base.@inline (::Type{InlineTypedInner{T}})(name::T) where {T} = new{T}(name)
+end
+
+@test InlineTypedInner{String}("name").name === "name"
