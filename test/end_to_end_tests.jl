@@ -199,3 +199,110 @@ user_inner = UserInner("name")
 end
 
 @test InlineTypedInner{String}("name").name === "name"
+
+macro pass_inner_ctor(ex)
+    return esc(ex)
+end
+
+macro hidden_inner_ctor()
+    return esc(
+        quote
+            function OpaqueGuard{T}(limit::Int, value::T) where {T}
+                0 <= value <= limit || throw(ArgumentError("out of range"))
+                return new{T}(limit, value)
+            end
+        end
+    )
+end
+
+@concrete mutable struct Guard{T}
+    const limit
+    value::T
+    Base.@constprop :aggressive function Guard{T}(limit::Int, value::T) where {T}
+        0 <= value <= limit || throw(ArgumentError("out of range"))
+        return new{T}(limit, value)
+    end
+end
+
+@concrete mutable struct NamedGuard{T}
+    const limit
+    value::T
+    function (ctor::Type{NamedGuard{T}})(limit::Int, value::T) where {T}
+        0 <= value <= limit || throw(ArgumentError("out of range"))
+        return new{T}(limit, value)
+    end
+end
+
+@concrete mutable struct PassedGuard{T}
+    const limit
+    value::T
+    @pass_inner_ctor function PassedGuard{T}(limit::Int, value::T) where {T}
+        0 <= value <= limit || throw(ArgumentError("out of range"))
+        return new{T}(limit, value)
+    end
+end
+
+@concrete mutable struct OpaqueGuard{T}
+    const limit
+    value::T
+    @hidden_inner_ctor
+end
+
+@concrete mutable struct StaticGuard{T}
+    const limit
+    value::T
+    Base.@static if true
+        function StaticGuard{T}(limit::Int, value::T) where {T}
+            0 <= value <= limit || throw(ArgumentError("out of range"))
+            return new{T}(limit, value)
+        end
+    end
+end
+
+@concrete mutable struct NamedPlain
+    const tag
+    (ctor::Type{NamedPlain})(tag) = new(tag)
+end
+
+@concrete mutable struct SubtypeGuard{T}
+    const limit
+    value::T
+    function (::Type{<:SubtypeGuard{T}})(limit::Int, value::T) where {T}
+        0 <= value <= limit || throw(ArgumentError("out of range"))
+        return new{T}(limit, value)
+    end
+end
+
+@concrete mutable struct SubtypeNamedGuard{T}
+    const limit
+    value::T
+    function (ctor::Type{<:SubtypeNamedGuard{T}})(limit::Int, value::T) where {T}
+        0 <= value <= limit || throw(ArgumentError("out of range"))
+        return new{T}(limit, value)
+    end
+end
+
+@testset "const inner constructors: $T" for (make, bad, T) in (
+        (() -> Guard{Float64}(3, 2.0), () -> Guard{Float64}(3, 4.0), Guard{Float64}),
+        (() -> NamedGuard{Float64}(3, 2.0), () -> NamedGuard{Float64}(3, 4.0), NamedGuard{Float64}),
+        (() -> PassedGuard{Float64}(3, 2.0), () -> PassedGuard{Float64}(3, 4.0), PassedGuard{Float64}),
+        (() -> OpaqueGuard{Float64}(3, 2.0), () -> OpaqueGuard{Float64}(3, 4.0), OpaqueGuard{Float64}),
+        (() -> StaticGuard{Float64}(3, 2.0), () -> StaticGuard{Float64}(3, 4.0), StaticGuard{Float64}),
+        (() -> SubtypeGuard{Float64}(3, 2.0), () -> SubtypeGuard{Float64}(3, 4.0), SubtypeGuard{Float64}),
+        (
+            () -> SubtypeNamedGuard{Float64}(3, 2.0),
+            () -> SubtypeNamedGuard{Float64}(3, 4.0),
+            SubtypeNamedGuard{Float64},
+        ),
+    )
+    x = make()
+    @test typeof(x) === T
+    @test (x.limit, x.value) === (3, 2.0)
+    @test_throws ArgumentError bad()
+    @test_throws ErrorException (x.limit = 5)
+end
+
+named_plain = NamedPlain("a")
+@test typeof(named_plain) === NamedPlain
+@test named_plain.tag === "a"
+@test_throws ErrorException (named_plain.tag = "b")

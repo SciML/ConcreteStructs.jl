@@ -140,19 +140,30 @@ end
 
 _is_const_field(line) = line isa Expr && line.head === :const
 
+# These macros keep or choose an expression already present in the body.
+const _TRANSPARENT_BODY_MACROS = (
+    Symbol("@__doc__"),
+    Symbol("@assume_effects"),
+    Symbol("@constprop"),
+    Symbol("@doc"),
+    Symbol("@generated"),
+    Symbol("@inline"),
+    Symbol("@noinline"),
+    Symbol("@nospecialize"),
+    Symbol("@propagate_inbounds"),
+    Symbol("@pure"),
+    Symbol("@static"),
+)
+
 function _is_inner_constructor(line, struct_name)
     line isa Expr || return false
-    if line.head === :block
-        return any(entry -> _is_inner_constructor(entry, struct_name), line.args)
-    elseif line.head === :macrocall
-        annotation = line.args[1]
-        if annotation isa Expr && annotation.head === :. && annotation.args[1] === :Base
-            annotation = annotation.args[2]
-            annotation isa QuoteNode && (annotation = annotation.value)
+    if line.head === :block || line.head === :if
+        for i in (line.head === :if ? 2 : 1):length(line.args)
+            _is_inner_constructor(line.args[i], struct_name) && return true
         end
-        annotation in (Symbol("@inline"), Symbol("@noinline"), Symbol("@propagate_inbounds")) ||
-            return false
-        return _is_inner_constructor(line.args[end], struct_name)
+        return false
+    elseif line.head === :macrocall
+        return _macrocall_is_inner_constructor(line, struct_name)
     end
     (line.head === :function || line.head === :(=)) || return false
     signature = line.args[1]
@@ -161,15 +172,49 @@ function _is_inner_constructor(line, struct_name)
     end
     signature isa Expr && signature.head === :call || return false
     name = signature.args[1]
-    if name isa Expr && name.head === :(::) && length(name.args) == 1
-        callee_type = only(name.args)
+    if name isa Expr && name.head === :(::) && !isempty(name.args)
+        callee_type = name.args[end]
         callee_type isa Expr && callee_type.head === :curly && length(callee_type.args) == 2 ||
             return false
         callee_type.args[1] in (:Type, :(Core.Type), :(Base.Type)) || return false
         name = callee_type.args[2]
     end
-    return name === struct_name ||
-        (name isa Expr && name.head === :curly && name.args[1] === struct_name)
+    return _is_struct_type_name(name, struct_name)
+end
+
+function _is_struct_type_name(type_expr, struct_name)
+    type_expr === struct_name && return true
+    type_expr isa Expr || return false
+    if type_expr.head === :curly && !isempty(type_expr.args)
+        return type_expr.args[1] === struct_name
+    elseif type_expr.head === :(<:) && length(type_expr.args) == 1
+        return _is_struct_type_name(type_expr.args[1], struct_name)
+    else
+        return false
+    end
+end
+
+function _macro_basename(annotation)
+    if annotation isa GlobalRef
+        return annotation.name
+    elseif annotation isa QuoteNode
+        value = annotation.value
+        return value isa Symbol ? value : nothing
+    elseif annotation isa Expr && annotation.head === :. && length(annotation.args) == 2
+        return _macro_basename(annotation.args[2])
+    else
+        return annotation isa Symbol ? annotation : nothing
+    end
+end
+
+function _macrocall_is_inner_constructor(line, struct_name)
+    args = line.args
+    for i in 2:length(args)
+        _is_inner_constructor(args[i], struct_name) && return true
+    end
+    # A macro can expand to a constructor that is not spelled in its arguments.
+    name = _macro_basename(args[1])
+    return name === nothing || !(name in _TRANSPARENT_BODY_MACROS)
 end
 
 
