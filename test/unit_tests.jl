@@ -1,5 +1,5 @@
 using ConcreteStructs: _parse_head, _parse_struct_def, _parse_line
-using ConcreteStructs: _strip_super, _get_subparams, _get_constructor_params
+using ConcreteStructs: _strip_super, _get_subparams, _get_constructor_params, _get_partial_params
 using Test
 
 # Test setup
@@ -47,6 +47,8 @@ end
     @test _strip_super(struct_name) == struct_name
     @test _strip_super(kitchen_sink) == :(MyStruct{T1, T2 <: AbstractVector{T1}})
     @test _strip_super([struct_name, sub_typed]) == [struct_name, :(MyStruct{D})]
+    @test _strip_super(:(Vector{T})) == [:T]
+    @test _strip_super(:(Vector{Vector{T}})) == [:T]
 end
 
 @testset "_get_subparams" begin
@@ -55,7 +57,17 @@ end
 end
 
 @testset "_get_constructor_params" begin
-    @test _get_constructor_params([:T, :(A <: AbstractVector{T})], [:A, :B]) == []
-    @test _get_constructor_params([:iip, :T, :(A <: AbstractVector{T})], [:A, :B]) == [:iip]
-    @test _get_constructor_params([:iip, :T, :(A <: AbstractVector{T}), :B], [:B]) == [:iip, :A]
+    @test _get_constructor_params([:T, :(A <: AbstractVector{T})], [:T, :(A <: AbstractVector{T})], [:A, :B]) == []
+    @test _get_constructor_params([:iip, :T, :(A <: AbstractVector{T})], [:iip, :T, :(A <: AbstractVector{T})], [:A, :B]) == [:iip]
+    @test _get_constructor_params([:iip, :T, :(A <: AbstractVector{T}), :B], [:iip, :T, :(A <: AbstractVector{T}), :B], [:B]) == [:iip, :A]
+    @test _get_constructor_params([:T], [:T], [:(Vector{T}), :A]) == []
+    @test _get_constructor_params([:T], [:T], [:(Vector{Vector{T}}), :A]) == []
+    @test _get_constructor_params([:T], [:T, :(A <: Vector{T})], [:A]) == []
+end
+
+@testset "_get_partial_params" begin
+    @test _get_partial_params([:T, :(A <: AbstractVector{T})], [:A, :B]) == []
+    @test _get_partial_params([:iip, :T, :(A <: AbstractVector{T}), :B], [:B]) == [:iip, :A]
+    @test _get_partial_params([:T], [:(Vector{T}), :A]) == [:T]
+    @test _get_partial_params([:T], [:(Union{Nothing, T}), :A]) == [:T]
 end
