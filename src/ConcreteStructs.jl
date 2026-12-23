@@ -108,7 +108,14 @@ function _concretize(expr)
 
     is_mutable = expr.args[1]
     struct_name, type_params, super = _parse_head(expr.args[2])
-    line_tuples = _parse_line.(expr.args[3].args)
+    body_lines = expr.args[3].args
+    concretize_const = !any(_is_const_field, body_lines) ||
+        !any(_is_inner_constructor, body_lines)
+    line_tuples = if concretize_const
+        _parse_line.(body_lines)
+    else
+        map(line -> _is_const_field(line) ? (line, nothing) : _parse_line(line), body_lines)
+    end
     lines = first.(line_tuples)
     type_params_full = (type_params..., filter(x -> x !== nothing, last.(line_tuples))...)
 
@@ -119,7 +126,9 @@ function _concretize(expr)
     end
 
     head = Expr(:(<:), struct_type, super)
-    constructor_expr = _make_constructor(struct_name, type_params, type_params_full, lines)
+    constructor_expr = _make_constructor(
+        struct_name, type_params, type_params_full, lines, concretize_const
+    )
     body = Expr(:block, lines..., constructor_expr)
     struct_expr = Expr(:struct, is_mutable, head, body)
 
@@ -129,9 +138,81 @@ function _concretize(expr)
 end
 
 
+_is_const_field(line) = line isa Expr && line.head === :const
+
+# These macros keep or choose an expression already present in the body.
+const _TRANSPARENT_BODY_MACROS = (
+    Symbol("@__doc__"),
+    Symbol("@assume_effects"),
+    Symbol("@constprop"),
+    Symbol("@doc"),
+    Symbol("@generated"),
+    Symbol("@inline"),
+    Symbol("@noinline"),
+    Symbol("@nospecialize"),
+    Symbol("@propagate_inbounds"),
+    Symbol("@pure"),
+    Symbol("@static"),
+)
+
+# Any method definition in a struct body suppresses Julia's default constructors
+# and can call `new`, regardless of how the receiver or `where` bounds are spelled.
+function _is_inner_constructor(line)
+    line isa Expr || return false
+    if line.head === :block || line.head === :global || line.head === :local
+        return any(_is_inner_constructor, line.args)
+    elseif line.head === :if || line.head === :elseif || line.head === :(&&) || line.head === :(||)
+        for i in 2:length(line.args)
+            _is_inner_constructor(line.args[i]) && return true
+        end
+        return false
+    elseif line.head === :macrocall
+        return _macrocall_is_inner_constructor(line)
+    elseif line.head === :function
+        return true
+    elseif line.head === :(=)
+        signature = line.args[1]
+        while signature isa Expr && (signature.head === :where || signature.head === :(::))
+            signature = signature.args[1]
+        end
+        return signature isa Expr && signature.head === :call
+    end
+    return false
+end
+
+function _macro_basename(annotation)
+    if annotation isa GlobalRef
+        return annotation.name
+    elseif annotation isa QuoteNode
+        value = annotation.value
+        return value isa Symbol ? value : nothing
+    elseif annotation isa Expr && annotation.head === :. && length(annotation.args) == 2
+        return _macro_basename(annotation.args[2])
+    else
+        return annotation isa Symbol ? annotation : nothing
+    end
+end
+
+function _macrocall_is_inner_constructor(line)
+    args = line.args
+    for i in 2:length(args)
+        _is_inner_constructor(args[i]) && return true
+    end
+    # A macro can expand to a constructor that is not spelled in its arguments.
+    name = _macro_basename(args[1])
+    return name === nothing || !(name in _TRANSPARENT_BODY_MACROS)
+end
+
+
+_without_default(line) = line isa Expr && line.head === :(=) ? line.args[1] : line
+
 # Make the inner constructor function
-function _make_constructor(struct_name, type_params, type_params_full, lines)
-    lines = map(line -> line isa Expr && line.head == :(=) ? line.args[1] : line, lines)
+function _make_constructor(struct_name, type_params, type_params_full, lines, concretize_const)
+    lines = if concretize_const
+        map(line -> _without_default(_is_const_field(line) ? line.args[1] : line), lines)
+    else
+        map(_without_default, lines)
+    end
     field_lines = filter(line -> ((line isa Expr) && (line.head === :(::))), lines)
     args = map(x -> x.args, field_lines)
     vars = first.(args)
@@ -210,6 +291,10 @@ _parse_struct_def(struct_def::Expr) = (struct_def.args[1], struct_def.args[2:end
 # included in the struct header
 _parse_line(line) = (line, nothing)
 function _parse_line(line::Expr)
+    if line.head === :const
+        out = _parse_line(line.args[1])
+        return (Expr(:const, out[1]), out[2])
+    end
     assignment = line.head === :(=)
     annotation = nothing
     val = nothing
