@@ -183,6 +183,34 @@ guarded = Guarded(3, 2)
 @test (guarded.limit, guarded.value) === (3, 2)
 @test_throws ArgumentError Guarded(3, 4)
 
+@concrete mutable struct BoundedGuarded
+    const limit::Int
+    value
+
+    function (::Type{S})(limit::Int, value::T) where {S <: BoundedGuarded, T}
+        0 <= value <= limit || throw(ArgumentError("out of range"))
+        return new{T}(limit, value)
+    end
+end
+
+bounded_guarded = BoundedGuarded(3, 2)
+@test (bounded_guarded.limit, bounded_guarded.value) === (3, 2)
+@test_throws ArgumentError BoundedGuarded(3, 4)
+@test_throws ErrorException (bounded_guarded.limit = 5)
+
+@concrete mutable struct BoundedGuardedShort
+    const limit::Int
+    value
+
+    (::Type{S})(limit::Int, value::T) where {S <: BoundedGuardedShort, T} =
+        0 <= value <= limit ? new{T}(limit, value) : throw(ArgumentError("out of range"))
+end
+
+bounded_guarded_short = BoundedGuardedShort(3, 2)
+@test (bounded_guarded_short.limit, bounded_guarded_short.value) === (3, 2)
+@test_throws ArgumentError BoundedGuardedShort(3, 4)
+@test_throws ErrorException (bounded_guarded_short.limit = 5)
+
 @concrete terse mutable struct UserInner
     const name
     count::Int
@@ -282,6 +310,26 @@ end
     end
 end
 
+@concrete mutable struct BoundedGuard{T}
+    const limit
+    value::T
+    function (::Type{S})(limit::Int, value::T) where {T, S <: BoundedGuard{T}}
+        0 <= value <= limit || throw(ArgumentError("out of range"))
+        return new{T}(limit, value)
+    end
+end
+
+const CtorAlias = Type
+
+@concrete mutable struct AliasGuard{T}
+    const limit
+    value::T
+    function (::CtorAlias{AliasGuard{T}})(limit::Int, value::T) where {T}
+        0 <= value <= limit || throw(ArgumentError("out of range"))
+        return new{T}(limit, value)
+    end
+end
+
 @testset "const inner constructors: $T" for (make, bad, T) in (
         (() -> Guard{Float64}(3, 2.0), () -> Guard{Float64}(3, 4.0), Guard{Float64}),
         (() -> NamedGuard{Float64}(3, 2.0), () -> NamedGuard{Float64}(3, 4.0), NamedGuard{Float64}),
@@ -294,6 +342,12 @@ end
             () -> SubtypeNamedGuard{Float64}(3, 4.0),
             SubtypeNamedGuard{Float64},
         ),
+        (
+            () -> BoundedGuard{Float64}(3, 2.0),
+            () -> BoundedGuard{Float64}(3, 4.0),
+            BoundedGuard{Float64},
+        ),
+        (() -> AliasGuard{Float64}(3, 2.0), () -> AliasGuard{Float64}(3, 4.0), AliasGuard{Float64}),
     )
     x = make()
     @test typeof(x) === T

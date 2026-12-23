@@ -110,7 +110,7 @@ function _concretize(expr)
     struct_name, type_params, super = _parse_head(expr.args[2])
     body_lines = expr.args[3].args
     concretize_const = !any(_is_const_field, body_lines) ||
-        !any(line -> _is_inner_constructor(line, struct_name), body_lines)
+        !any(_is_inner_constructor, body_lines)
     line_tuples = if concretize_const
         _parse_line.(body_lines)
     else
@@ -155,43 +155,29 @@ const _TRANSPARENT_BODY_MACROS = (
     Symbol("@static"),
 )
 
-function _is_inner_constructor(line, struct_name)
+# Any method definition in a struct body suppresses Julia's default constructors
+# and can call `new`, regardless of how the receiver or `where` bounds are spelled.
+function _is_inner_constructor(line)
     line isa Expr || return false
-    if line.head === :block || line.head === :if
-        for i in (line.head === :if ? 2 : 1):length(line.args)
-            _is_inner_constructor(line.args[i], struct_name) && return true
+    if line.head === :block || line.head === :global || line.head === :local
+        return any(_is_inner_constructor, line.args)
+    elseif line.head === :if || line.head === :elseif || line.head === :(&&) || line.head === :(||)
+        for i in 2:length(line.args)
+            _is_inner_constructor(line.args[i]) && return true
         end
         return false
     elseif line.head === :macrocall
-        return _macrocall_is_inner_constructor(line, struct_name)
+        return _macrocall_is_inner_constructor(line)
+    elseif line.head === :function
+        return true
+    elseif line.head === :(=)
+        signature = line.args[1]
+        while signature isa Expr && (signature.head === :where || signature.head === :(::))
+            signature = signature.args[1]
+        end
+        return signature isa Expr && signature.head === :call
     end
-    (line.head === :function || line.head === :(=)) || return false
-    signature = line.args[1]
-    while signature isa Expr && (signature.head === :where || signature.head === :(::))
-        signature = signature.args[1]
-    end
-    signature isa Expr && signature.head === :call || return false
-    name = signature.args[1]
-    if name isa Expr && name.head === :(::) && !isempty(name.args)
-        callee_type = name.args[end]
-        callee_type isa Expr && callee_type.head === :curly && length(callee_type.args) == 2 ||
-            return false
-        callee_type.args[1] in (:Type, :(Core.Type), :(Base.Type)) || return false
-        name = callee_type.args[2]
-    end
-    return _is_struct_type_name(name, struct_name)
-end
-
-function _is_struct_type_name(type_expr, struct_name)
-    type_expr === struct_name && return true
-    type_expr isa Expr || return false
-    if type_expr.head === :curly && !isempty(type_expr.args)
-        return type_expr.args[1] === struct_name
-    elseif type_expr.head === :(<:) && length(type_expr.args) == 1
-        return _is_struct_type_name(type_expr.args[1], struct_name)
-    else
-        return false
-    end
+    return false
 end
 
 function _macro_basename(annotation)
@@ -207,10 +193,10 @@ function _macro_basename(annotation)
     end
 end
 
-function _macrocall_is_inner_constructor(line, struct_name)
+function _macrocall_is_inner_constructor(line)
     args = line.args
     for i in 2:length(args)
-        _is_inner_constructor(args[i], struct_name) && return true
+        _is_inner_constructor(args[i]) && return true
     end
     # A macro can expand to a constructor that is not spelled in its arguments.
     name = _macro_basename(args[1])
