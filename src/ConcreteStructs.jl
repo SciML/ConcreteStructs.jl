@@ -108,9 +108,9 @@ function _concretize(expr)
 
     is_mutable = expr.args[1]
     struct_name, type_params, super = _parse_head(expr.args[2])
-    line_tuples = _parse_line.(expr.args[3].args)
-    lines = first.(line_tuples)
-    type_params_full = (type_params..., filter(x -> x !== nothing, last.(line_tuples))...)
+    # Keep constructor arguments separate from the original field declarations.
+    lines, annotations, constructor_lines = _parse_declarations(expr.args[3].args)
+    type_params_full = (type_params..., filter(x -> x !== nothing, annotations)...)
 
     struct_type = if length(type_params_full) == 0
         struct_name
@@ -119,7 +119,7 @@ function _concretize(expr)
     end
 
     head = Expr(:(<:), struct_type, super)
-    constructor_expr = _make_constructor(struct_name, type_params, type_params_full, lines)
+    constructor_expr = isnothing(constructor_lines) ? Expr(:block) : _make_constructor(struct_name, type_params, type_params_full, constructor_lines)
     body = Expr(:block, lines..., constructor_expr)
     struct_expr = Expr(:struct, is_mutable, head, body)
 
@@ -154,6 +154,52 @@ function _make_constructor(struct_name, type_params, type_params_full, lines)
             end
         )
     end
+end
+
+
+function _parse_declarations(declarations)
+    if !any(_is_const_field, declarations)
+        parsed = _parse_line.(declarations)
+        lines = first.(parsed)
+        return lines, last.(parsed), lines
+    end
+
+    bare_const_fields = map(line -> _is_const_field(line) && _unwrap_field(line) isa Symbol, declarations)
+    parsed = map(declarations, bare_const_fields) do line, bare_const
+        return bare_const ? (line, nothing) : _parse_line(line)
+    end
+    fields_only = all(_is_field_or_metadata ∘ first, parsed)
+    # Keep Julia's native constructors when bare const fields alone would add parameters.
+    # A body macro or inner constructor may also rely on the existing parameter list.
+    if fields_only && any(bare_const_fields) && any(!isnothing ∘ last, parsed)
+        parsed = map(declarations, bare_const_fields, parsed) do line, bare_const, decl
+            return bare_const ? _parse_line(line) : decl
+        end
+    end
+    lines = first.(parsed)
+    # Leave constructor dispatch to Julia when the body can supply its own methods.
+    constructor_lines = fields_only ? _unwrap_field.(lines) : nothing
+    return lines, last.(parsed), constructor_lines
+end
+
+function _is_const_field(line)
+    if Base.isexpr(line, :(=))
+        line = first(line.args)
+    end
+    return Base.isexpr(line, :const)
+end
+
+function _unwrap_field(line)
+    while line isa Expr && line.head in (:const, :(=))
+        line = first(line.args)
+    end
+    return line
+end
+
+_is_field_or_metadata(::Union{LineNumberNode, String}) = true
+function _is_field_or_metadata(line)
+    field = _unwrap_field(line)
+    return field isa Symbol || (Base.isexpr(field, :(::), 2) && first(field.args) isa Symbol)
 end
 
 
@@ -210,6 +256,11 @@ _parse_struct_def(struct_def::Expr) = (struct_def.args[1], struct_def.args[2:end
 # included in the struct header
 _parse_line(line) = (line, nothing)
 function _parse_line(line::Expr)
+    if line.head === :const
+        line, annotation = _parse_line(line.args[1])
+        return (Expr(:const, line), annotation)
+    end
+
     assignment = line.head === :(=)
     annotation = nothing
     val = nothing

@@ -77,5 +77,23 @@ julia> typeof(fgh)
 FGH{Int64,1,Array{Int64,1},Nothing}
 ```
 
+In a mutable struct containing only field declarations, a bare `const` field adds a type
+parameter when `@concrete` also infers a parameter for another field. If Julia supplies the
+constructor, or the body contains a macro or an inner constructor, the bare `const` field
+keeps its original declaration.
+
+```julia
+@concrete mutable struct Generated
+    const token
+    value
+end
+
+@concrete mutable struct WithInner{T}
+    const token
+    value::T
+    WithInner(value::T) where {T} = new{T}(:key, value)
+end
+```
+
 ## Attributions
 <div>Icon modified from <a href="https://www.flaticon.com/free-icon/building_2139469?term=concrete+building&related_id=2139469&origin=search">Building icon</a> made by <a href="https://www.flaticon.com/authors/skyclick" title="Skyclick">Skyclick</a> from <a href="https://www.flaticon.com/" title="Flaticon">www.flaticon.com</a></div>
