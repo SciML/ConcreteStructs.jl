@@ -7,10 +7,10 @@
 
 
 [docs-dev-img]: https://img.shields.io/badge/docs-latest-blue.svg
-[docs-dev-url]: https://SciML.github.io/ConcreteStructs.jl/dev
+[docs-dev-url]: https://docs.sciml.ai/ConcreteStructs/dev
 
 [docs-stable-img]: https://img.shields.io/badge/docs-stable-blue.svg
-[docs-stable-url]: https://SciML.github.io/ConcreteStructs.jl/stable
+[docs-stable-url]: https://docs.sciml.ai/ConcreteStructs/stable
 
 [github-img]: https://img.shields.io/github/workflow/status/SciML/ConcreteStructs.jl/CI
 [github-url]: https://github.com/SciML/ConcreteStructs.jl/actions/workflows/CI
