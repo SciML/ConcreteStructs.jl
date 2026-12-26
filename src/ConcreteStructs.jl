@@ -282,7 +282,8 @@ function _has_constructor(lines, name, nparams, nargs)
             continue
         end
         positional_args = filter(arg -> !(arg isa Expr && arg.head === :parameters), sig.args[2:end])
-        while !isempty(positional_args) && last(positional_args) isa Expr && last(positional_args).head === :(=)
+        while !isempty(positional_args) && last(positional_args) isa Expr &&
+              last(positional_args).head in (:(=), :kw)
             pop!(positional_args)
         end
         ncallee == nparams && length(positional_args) == nargs &&
