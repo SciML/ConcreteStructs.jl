@@ -238,7 +238,7 @@ function _make_constructor(struct_name, type_params, type_params_full, lines, co
     inferred = _inferable_params.(var_types)
     inferred_types = [
         _binding_type(t, setdiff(all_params, reduce(vcat, (inferred[j] for j in eachindex(inferred) if j != i); init = Any[]))) for
-        (i, t) in enumerate(var_types)
+            (i, t) in enumerate(var_types)
     ]
     constructor_params = _get_constructor_params(type_params, type_params_full, inferred_types)
     partial_params = _get_partial_params(type_params, var_types)
@@ -283,7 +283,7 @@ function _has_constructor(lines, name, nparams, nargs)
         end
         positional_args = filter(arg -> !(arg isa Expr && arg.head === :parameters), sig.args[2:end])
         while !isempty(positional_args) && last(positional_args) isa Expr &&
-              last(positional_args).head in (:(=), :kw)
+                last(positional_args).head in (:(=), :kw)
             pop!(positional_args)
         end
         ncallee == nparams && length(positional_args) == nargs &&
