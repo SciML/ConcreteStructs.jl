@@ -76,12 +76,6 @@ macro concrete(terse, expr)
     struct_name = string(struct_name)
     num_params = length(type_params)
 
-    terse_string = if num_params == 0
-        struct_name
-    else
-        :($(struct_name) * "{" * join(T.parameters[1:$num_params], ",") * "}")
-    end
-
     return quote
         $(Base).@__doc__ $expr
         function Base.show(io::IO, T::Type{<:$(Symbol(struct_name))})
