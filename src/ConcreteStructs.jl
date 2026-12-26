@@ -208,12 +208,9 @@ _without_default(line) = line isa Expr && line.head === :(=) ? line.args[1] : li
 
 # Make the inner constructor functions
 function _make_constructor(struct_name, type_params, type_params_full, lines, concretize_const)
+    concretize_const || return Expr(:block)
     user_lines = lines
-    lines = if concretize_const
-        map(line -> _without_default(_is_const_field(line) ? line.args[1] : line), lines)
-    else
-        map(_without_default, lines)
-    end
+    lines = map(line -> _without_default(_is_const_field(line) ? line.args[1] : line), lines)
     field_lines = filter(line -> ((line isa Expr) && (line.head === :(::))), lines)
     args = map(x -> x.args, field_lines)
     vars = first.(args)
