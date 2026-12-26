@@ -317,14 +317,6 @@ function _parse_line(line::Expr)
     else
         out
     end
-
-
-    # if (T isa Symbol && isdefined(Base.Main, T) && !isconcretetype(Base.eval(Base.Main, T))) || T isa Expr
-    #     sym = Symbol("__T_" * string(field))
-    #     return (:($field::$sym), :($sym<:$T))
-    # else
-    #     return (line, nothing)
-    # end
 end
 function _parse_line(line::Symbol)
     T = Symbol("__T_" * string(line))
