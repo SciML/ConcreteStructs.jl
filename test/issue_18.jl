@@ -74,6 +74,33 @@ end
 end
 @test CustomInferred([1, 2], :tag).x == [2, 1]
 
+@concrete struct DefaultedInner{T}
+    x::T
+    y
+    DefaultedInner{A, B}(x, y, normalize::Bool = true) where {A, B} =
+        new{A, B}(normalize ? abs(x) : x, y)
+end
+@test DefaultedInner{Int, Int}(-3, 1).x === 3
+@test DefaultedInner{Int, Int}(-3, 1, false).x === -3
+
+@concrete struct SameArity{T}
+    x::T
+    y
+    SameArity(x::AbstractString, y) = new{String, typeof(y)}(uppercase(x), y)
+end
+@test SameArity("ab", :tag).x === "AB"
+@test SameArity(1.5, :tag).x === 1.5
+@test typeof(SameArity(1.5, :tag)) === SameArity{Float64, Symbol}
+
+@concrete struct OptionalWithWitness{T}
+    x::Union{Nothing, Vector{T}}
+    witness::T
+    y
+end
+optional_witness = OptionalWithWitness(nothing, 1.5, :tag)
+@test optional_witness.x === nothing
+@test typeof(optional_witness) === OptionalWithWitness{Float64, Symbol, Float64}
+
 @concrete struct MaybeVectors{T}
     x::Union{Nothing, Vector{T}}
     y

@@ -234,7 +234,12 @@ function _make_constructor(struct_name, type_params, type_params_full, lines, co
             )
         )
     end
-    inferred_types = [_binding_type(t, _strip_super(type_params)) for t in var_types]
+    all_params = _strip_super(type_params)
+    inferred = _inferable_params.(var_types)
+    inferred_types = [
+        _binding_type(t, setdiff(all_params, reduce(vcat, (inferred[j] for j in eachindex(inferred) if j != i); init = Any[]))) for
+        (i, t) in enumerate(var_types)
+    ]
     constructor_params = _get_constructor_params(type_params, type_params_full, inferred_types)
     partial_params = _get_partial_params(type_params, var_types)
     for params in unique([constructor_params, partial_params])
@@ -244,7 +249,8 @@ function _make_constructor(struct_name, type_params, type_params_full, lines, co
         typed_fields = [:($v::$t) for (v, t) in zip(vars, types)]
         push!(
             constructors, :(
-                function $callee($(typed_fields...)) where {$(type_params_full...)}
+                function $callee($(typed_fields...), extra...) where {$(type_params_full...)}
+                    isempty(extra) || throw(MethodError($struct_name, tuple($(vars...), extra...)))
                     return new{$(new_params...)}($(vars...))
                 end
             )
@@ -257,6 +263,10 @@ end
 function _has_constructor(lines, name, nparams, nargs)
     for line in lines
         line isa Expr || continue
+        if line.head === :macrocall || line.head === :block
+            _has_constructor(line.args[2:end], name, nparams, nargs) && return true
+            continue
+        end
         line.head in (:(=), :function) || continue
         sig = line.args[1]
         while sig isa Expr && sig.head === :where
@@ -271,8 +281,12 @@ function _has_constructor(lines, name, nparams, nargs)
         else
             continue
         end
-        positional = countarg -> !(countarg isa Expr && countarg.head === :parameters)
-        ncallee == nparams && count(positional, sig.args[2:end]) == nargs && return true
+        positional_args = filter(arg -> !(arg isa Expr && arg.head === :parameters), sig.args[2:end])
+        while !isempty(positional_args) && last(positional_args) isa Expr && last(positional_args).head === :(=)
+            pop!(positional_args)
+        end
+        ncallee == nparams && length(positional_args) == nargs &&
+            all(arg -> arg isa Symbol, positional_args) && return true
     end
     return false
 end
