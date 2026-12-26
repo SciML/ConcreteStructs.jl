@@ -44,3 +44,15 @@ SUITE["access"] = BenchmarkGroup()
 s = BenchFieldStruct(1.0, 2.0, A)
 SUITE["access"]["getproperty"] = @benchmarkable $s.x
 SUITE["access"]["fieldwork"] = @benchmarkable sum($s.A)
+
+# =============================================================================
+# Macro expansion of ordinary structs
+# =============================================================================
+
+SUITE["expansion"] = BenchmarkGroup()
+
+for n in (2, 10, 50)
+    fields = join(("x$i" for i in 1:n), "\n")
+    ex = Meta.parse("@concrete mutable struct BenchExpansion\n$fields\nend")
+    SUITE["expansion"]["$n fields"] = @benchmarkable macroexpand($(@__MODULE__), $ex)
+end
