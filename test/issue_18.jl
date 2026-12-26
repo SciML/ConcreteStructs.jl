@@ -83,6 +83,15 @@ end
 @test DefaultedInner{Int, Int}(-3, 1).x === 3
 @test DefaultedInner{Int, Int}(-3, 1, false).x === -3
 
+@concrete struct AnnotatedInner{T}
+    x::T
+    y
+    @inline function AnnotatedInner{A, B}(x, y, normalize::Bool = true) where {A, B}
+        new{A, B}(normalize ? abs(x) : x, y)
+    end
+end
+@test AnnotatedInner{Int, Int}(-3, 1).x === 3
+
 @concrete struct SameArity{T}
     x::T
     y
@@ -100,6 +109,14 @@ end
 optional_witness = OptionalWithWitness(nothing, 1.5, :tag)
 @test optional_witness.x === nothing
 @test typeof(optional_witness) === OptionalWithWitness{Float64, Symbol}
+
+@concrete struct OuterWithFallback{T}
+    x::Vector{T}
+    y
+end
+OuterWithFallback(x::Vector{T}, y::Y) where {T, Y} =
+    OuterWithFallback{T}(reverse(x), y)
+@test OuterWithFallback([1, 2], :tag).x == [2, 1]
 
 @concrete struct MaybeVectors{T}
     x::Union{Nothing, Vector{T}}
