@@ -99,7 +99,7 @@ end
 end
 optional_witness = OptionalWithWitness(nothing, 1.5, :tag)
 @test optional_witness.x === nothing
-@test typeof(optional_witness) === OptionalWithWitness{Float64, Symbol, Float64}
+@test typeof(optional_witness) === OptionalWithWitness{Float64, Symbol}
 
 @concrete struct MaybeVectors{T}
     x::Union{Nothing, Vector{T}}
