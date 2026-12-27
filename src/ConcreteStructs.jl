@@ -111,19 +111,24 @@ function _concretize(expr)
         map(line -> _is_const_field(line) ? (line, nothing) : _parse_line(line), body_lines)
     end
     lines = first.(line_tuples)
-    type_params_full = (type_params..., filter(x -> x !== nothing, last.(line_tuples))...)
+    type_params_full = copy(type_params)
+    for (_, param) in line_tuples
+        param === nothing || push!(type_params_full, param)
+    end
 
-    struct_type = if length(type_params_full) == 0
+    struct_type = if isempty(type_params_full)
         struct_name
     else
-        Expr(:curly, struct_name, type_params_full...)
+        _parameterize(struct_name, type_params_full)
     end
 
     head = Expr(:(<:), struct_type, super)
     constructor_expr = _make_constructor(
         struct_name, type_params, type_params_full, lines, concretize_const
     )
-    body = Expr(:block, lines..., constructor_expr)
+    body = Expr(:block)
+    append!(body.args, lines)
+    push!(body.args, constructor_expr)
     struct_expr = Expr(:struct, is_mutable, head, body)
 
     struct_expr = _apply_original_expr(original_expr, struct_expr)
@@ -200,8 +205,16 @@ end
 
 _without_default(line) = line isa Expr && line.head === :(=) ? line.args[1] : line
 
+function _parameterize(name, params)
+    expr = Expr(:curly, name)
+    append!(expr.args, params)
+    return expr
+end
+
 # Make the inner constructor function
 function _make_constructor(struct_name, type_params, type_params_full, lines, concretize_const)
+    length(type_params) == length(type_params_full) && return Expr(:block)
+
     lines = if concretize_const
         map(line -> _without_default(_is_const_field(line) ? line.args[1] : line), lines)
     else
@@ -214,21 +227,17 @@ function _make_constructor(struct_name, type_params, type_params_full, lines, co
     constructor_params = _get_constructor_params(type_params, var_types)
     new_params = _strip_super(type_params_full)
 
-    if length(type_params) == length(type_params_full) && all(type_params .== type_params_full)
-        return Expr(:block)
-    elseif length(constructor_params) == 0
-        return :(
-            function $struct_name($(field_lines...)) where {$(type_params_full...)}
-                return new{$(new_params...)}($(vars...))
-            end
-        )
-    else
-        return :(
-            function $struct_name{$(constructor_params...)}($(field_lines...)) where {$(type_params_full...)}
-                return new{$(new_params...)}($(vars...))
-            end
-        )
+    name = isempty(constructor_params) ? struct_name : _parameterize(struct_name, constructor_params)
+    call = Expr(:call, name)
+    append!(call.args, field_lines)
+    signature = Expr(:where, call)
+    append!(signature.args, type_params_full)
+    new_call = Expr(:call, _parameterize(:new, new_params))
+    append!(new_call.args, vars)
+    body = quote
+        return $new_call
     end
+    return Expr(:function, signature, body)
 end
 
 
@@ -243,7 +252,7 @@ end
 
 # Strip supertype annotations
 _strip_super(x) = x
-_strip_super(x::Union{Tuple, AbstractVector}) = vcat(_strip_super.(x)...)
+_strip_super(x::AbstractVector) = map(_strip_super, x)
 _strip_super(x::Expr) = x.head == :(<:) ? x.args[1] : x
 
 
