@@ -217,42 +217,24 @@ function _make_constructor(struct_name, type_params, type_params_full, lines, co
     args = map(x -> x.args, field_lines)
     vars = first.(args)
     var_types = last.(args)
+    constructor_params = _get_constructor_params(type_params, var_types)
+    new_params = _strip_super(type_params_full)
+
     if length(type_params) == length(type_params_full) && all(type_params .== type_params_full)
         return Expr(:block)
     end
-
-    constructor_params = _get_constructor_params(type_params, var_types)
-    inferred_params = _get_inferred_constructor_params(type_params, type_params_full, var_types)
-    new_params = _strip_super(type_params_full)
-
-    inferred_ctor = _constructor_expr(
-        struct_name, inferred_params, field_lines, type_params_full, new_params, vars
-    )
-    if constructor_params == inferred_params
-        return inferred_ctor
-    end
-    explicit_ctor = _constructor_expr(
-        struct_name, constructor_params, field_lines, type_params_full, new_params, vars
-    )
-    return Expr(:block, inferred_ctor, explicit_ctor)
-end
-
-function _constructor_expr(
-        struct_name, constructor_params, field_lines, type_params_full, new_params, vars
-    )
-    if isempty(constructor_params)
+    inferred = _get_inferred_constructor_params(type_params, type_params_full, var_types)
+    constructors = map(unique((inferred, constructor_params))) do params
+        receiver = isempty(params) ? struct_name : Expr(:curly, struct_name, params...)
         return :(
-            function $struct_name($(field_lines...)) where {$(type_params_full...)}
-                return new{$(new_params...)}($(vars...))
-            end
-        )
-    else
-        return :(
-            function $struct_name{$(constructor_params...)}($(field_lines...)) where {$(type_params_full...)}
+            function $receiver($(field_lines...)) where {$(type_params_full...)}
                 return new{$(new_params...)}($(vars...))
             end
         )
     end
+    block = Expr(:block)
+    append!(block.args, constructors)
+    return block
 end
 
 
@@ -265,70 +247,47 @@ function _get_constructor_params(type_params, var_types)
 end
 
 
-const _NONBINDING_TYPE_HEADS = (:Union, :Vararg, :NTuple)
-const _NONBINDING_TYPE_OBJECTS = (Union, Vararg, NTuple)
-
 function _is_nonbinding_head(head)
-    if head isa Symbol
-        return head in _NONBINDING_TYPE_HEADS
-    elseif head isa GlobalRef
-        return head.name in _NONBINDING_TYPE_HEADS && (head.mod === Base || head.mod === Core)
-    elseif head isa Expr && head.head === :. && length(head.args) == 2
-        mod, name = head.args
-        return mod in (:Base, :Core) && name isa QuoteNode && name.value in _NONBINDING_TYPE_HEADS
-    else
-        return head in _NONBINDING_TYPE_OBJECTS
+    if head isa GlobalRef && head.mod in (Base, Core)
+        head = head.name
+    elseif head isa Expr && head.head === :. && length(head.args) == 2 &&
+            head.args[1] in (:Base, :Core) && head.args[2] isa QuoteNode
+        head = head.args[2].value
     end
+    return head in (:Union, :Vararg, :NTuple, Union, Vararg, NTuple)
 end
 
-function _extract_matched_params!(params::Vector{Symbol}, x)
+_extract_matched_params(x) = _extract_matched_params!(Symbol[], x)
+function _extract_matched_params!(params, x)
     if x isa Symbol
         push!(params, x)
     elseif x isa Union{Tuple, AbstractVector}
-        for el in x
-            _extract_matched_params!(params, el)
-        end
-    elseif x isa Expr
-        if x.head === :curly
-            _is_nonbinding_head(x.args[1]) && return params
-            for i in 2:length(x.args)
-                _extract_matched_params!(params, x.args[i])
-            end
-        elseif x.head === :(<:) && length(x.args) == 1
-            _extract_matched_params!(params, x.args[1])
-        end
+        foreach(arg -> _extract_matched_params!(params, arg), x)
+    elseif Meta.isexpr(x, :curly) && !_is_nonbinding_head(x.args[1])
+        _extract_matched_params!(params, @view x.args[2:end])
+    elseif Meta.isexpr(x, :(<:), 1)
+        _extract_matched_params!(params, only(x.args))
     end
     return params
 end
-_extract_matched_params(x) = _extract_matched_params!(Symbol[], x)
 
-function _get_inferred_subparams!(params::Vector{Symbol}, x)
-    if x isa Union{Tuple, AbstractVector}
-        for el in x
-            _get_inferred_subparams!(params, el)
-        end
-    elseif x isa Expr
-        if x.head === :curly
-            _extract_matched_params!(params, x)
-        elseif x.head === :(<:)
-            _get_inferred_subparams!(params, x.args[2:end])
-        end
+function _get_inferred_subparams(type_params)
+    matched = Symbol[]
+    for param in type_params
+        param isa Expr || continue
+        bound = param.head === :(<:) ? last(param.args) : param
+        Meta.isexpr(bound, :curly) && _extract_matched_params!(matched, bound)
     end
-    return params
+    return matched
 end
-_get_inferred_subparams(x) = _get_inferred_subparams!(Symbol[], x)
 
-# Return the shortest prefix of type_params covering every parameter not bound by field types.
+# Keep the shortest prefix that supplies every parameter the fields cannot bind.
 function _get_inferred_constructor_params(type_params, type_params_full, var_types)
-    matched = Set{Symbol}(_get_inferred_subparams(type_params_full))
-    for vt in var_types
-        union!(matched, _extract_matched_params(vt))
-    end
-    stripped_params = _strip_super(type_params)
-    last_unmatched = findlast(p -> !(p in matched), stripped_params)
-    return last_unmatched === nothing ? Any[] : stripped_params[1:last_unmatched]
+    matched = Set(_get_inferred_subparams(type_params_full))
+    _extract_matched_params!(matched, var_types)
+    stripped = _strip_super(type_params)
+    return stripped[1:something(findlast(p -> !(p in matched), stripped), 0)]
 end
-
 
 # Strip supertype annotations
 _strip_super(x) = x
