@@ -206,31 +206,18 @@ end
 
 _without_default(line) = line isa Expr && line.head === :(=) ? line.args[1] : line
 
-# Make the inner constructor functions
+# Make the inner constructor function
 function _make_constructor(struct_name, type_params, type_params_full, lines, concretize_const)
-    concretize_const || return Expr(:block)
-    user_lines = lines
+    concretize_const && length(type_params) < length(type_params_full) || return Expr(:block)
+    isempty(type_params) && !any(_is_inner_constructor, lines) && return Expr(:block)
+
     lines = map(line -> _without_default(_is_const_field(line) ? line.args[1] : line), lines)
     field_lines = filter(line -> ((line isa Expr) && (line.head === :(::))), lines)
     args = map(x -> x.args, field_lines)
     vars = first.(args)
     var_types = last.(args)
-
-    if length(type_params) == length(type_params_full) && all(type_params .== type_params_full)
-        return Expr(:block)
-    end
-
     new_params = _strip_super(type_params_full)
-    constructors = Any[]
-    if !_has_constructor(user_lines, struct_name, length(new_params), length(vars))
-        push!(
-            constructors, :(
-                function $struct_name{$(new_params...)}($(vars...)) where {$(type_params_full...)}
-                    return new{$(new_params...)}($(vars...))
-                end
-            )
-        )
-    end
+
     all_params = _strip_super(type_params)
     inferred = _inferable_params.(var_types)
     inferred_types = [
@@ -239,55 +226,24 @@ function _make_constructor(struct_name, type_params, type_params_full, lines, co
     ]
     constructor_params = _get_constructor_params(type_params, type_params_full, inferred_types)
     partial_params = _get_partial_params(type_params, var_types)
-    for params in unique([constructor_params, partial_params])
-        _has_constructor(user_lines, struct_name, length(params), length(vars)) && continue
+    constructors = Expr(:block)
+    for params in unique([new_params, constructor_params, partial_params])
         callee = isempty(params) ? struct_name : :($struct_name{$(params...)})
         types = params == constructor_params ? inferred_types : var_types
-        typed_fields = [:($v::$t) for (v, t) in zip(vars, types)]
+        positional = params == new_params ? vars : [:($v::$t) for (v, t) in zip(vars, types)]
+        # Fixed-arity user methods take precedence over equivalent generated signatures.
         push!(
-            constructors, :(
-                function $callee($(typed_fields...), extra...) where {$(type_params_full...)}
+            constructors.args, :(
+                function $callee($(positional...), extra...) where {$(type_params_full...)}
                     isempty(extra) || throw(MethodError($struct_name, tuple($(vars...), extra...)))
                     return new{$(new_params...)}($(vars...))
                 end
             )
         )
     end
-    return Expr(:block, constructors...)
+    return constructors
 end
 
-
-function _has_constructor(lines, name, nparams, nargs)
-    for line in lines
-        line isa Expr || continue
-        if line.head === :macrocall || line.head === :block
-            _has_constructor(line.args[2:end], name, nparams, nargs) && return true
-            continue
-        end
-        line.head in (:(=), :function) || continue
-        sig = line.args[1]
-        while sig isa Expr && sig.head === :where
-            sig = sig.args[1]
-        end
-        sig isa Expr && sig.head === :call || continue
-        callee = sig.args[1]
-        ncallee = if callee === name
-            0
-        elseif callee isa Expr && callee.head === :curly && callee.args[1] === name
-            length(callee.args) - 1
-        else
-            continue
-        end
-        positional_args = filter(arg -> !(arg isa Expr && arg.head === :parameters), sig.args[2:end])
-        while !isempty(positional_args) && last(positional_args) isa Expr &&
-                last(positional_args).head in (:(=), :kw)
-            pop!(positional_args)
-        end
-        ncallee == nparams && length(positional_args) == nargs &&
-            all(arg -> arg isa Symbol, positional_args) && return true
-    end
-    return false
-end
 
 function _binding_type(t, params)
     if t isa Expr && t.head === :curly && t.args[1] === :Union
@@ -320,8 +276,7 @@ end
 
 # Get the parameters that no field type or parameter bound names at its top level
 function _get_partial_params(type_params, var_types)
-    subparams = _get_subparams(type_params)
-    return setdiff(_strip_super(type_params), [subparams; var_types])
+    return setdiff(_strip_super(type_params), [_get_subparams(type_params); var_types])
 end
 
 
@@ -329,13 +284,8 @@ end
 _strip_super(x) = x
 _strip_super(x::Union{Tuple, AbstractVector}) = vcat(_strip_super.(x)...)
 function _strip_super(x::Expr)
-    if x.head == :(<:)
-        return x.args[1]
-    elseif x.head == :curly
-        return vcat((_strip_super(y) for y in x.args[2:end])...)
-    else
-        return x
-    end
+    x.head === :curly && return _strip_super(x.args[2:end])
+    return x.head === :(<:) ? x.args[1] : x
 end
 
 
