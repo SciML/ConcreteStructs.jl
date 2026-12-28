@@ -352,36 +352,38 @@ end
 using PrecompileTools: @compile_workload, @setup_workload
 
 @setup_workload begin
-    # Cover the distinct parsing paths, not only the plain one
-    expressions = [
-        :(
-            @concrete struct PrecompileExample
-                value
+    let
+        # Cover the distinct parsing paths, not only the plain one
+        expressions = [
+            :(
+                @concrete struct PrecompileExample
+                    value
+                end
+            ),
+            :(
+                @concrete struct PrecompileTyped{T, V <: AbstractVector{T}} <: AbstractVector{T}
+                    a::V
+                    b::Int
+                    c <: Real
+                    d
+                end
+            ),
+            :(
+                @concrete terse mutable struct PrecompileTerse{T} <: Number
+                    const a::T
+                    b
+                end
+            ),
+            :(
+                @concrete Base.@kwdef struct PrecompileKwdef
+                    a = 1
+                end
+            ),
+        ]
+        @compile_workload begin
+            for expression in expressions
+                macroexpand(@__MODULE__, expression)
             end
-        ),
-        :(
-            @concrete struct PrecompileTyped{T, V <: AbstractVector{T}} <: AbstractVector{T}
-                a::V
-                b::Int
-                c <: Real
-                d = 1
-            end
-        ),
-        :(
-            @concrete terse mutable struct PrecompileTerse{T} <: Number
-                const a::T
-                b
-            end
-        ),
-        :(
-            @concrete Base.@kwdef struct PrecompileKwdef
-                a = 1
-            end
-        ),
-    ]
-    @compile_workload begin
-        for expression in expressions
-            macroexpand(@__MODULE__, expression)
         end
     end
 end
