@@ -109,8 +109,8 @@ function _concretize(expr)
     is_mutable = expr.args[1]
     struct_name, type_params, super = _parse_head(expr.args[2])
     body_lines = expr.args[3].args
-    concretize_const = !any(_is_const_field, body_lines) ||
-        !any(_is_inner_constructor, body_lines)
+    has_inner_constructor = any(_is_inner_constructor, body_lines)
+    concretize_const = !any(_is_const_field, body_lines) || !has_inner_constructor
     line_tuples = if concretize_const
         _parse_line.(body_lines)
     else
@@ -127,7 +127,7 @@ function _concretize(expr)
 
     head = Expr(:(<:), struct_type, super)
     constructor_expr = _make_constructor(
-        struct_name, type_params, type_params_full, lines, concretize_const
+        struct_name, type_params, type_params_full, lines, concretize_const, has_inner_constructor
     )
     body = Expr(:block, lines..., constructor_expr)
     struct_expr = Expr(:struct, is_mutable, head, body)
@@ -207,7 +207,7 @@ end
 _without_default(line) = line isa Expr && line.head === :(=) ? line.args[1] : line
 
 # Make the inner constructor function
-function _make_constructor(struct_name, type_params, type_params_full, lines, concretize_const)
+function _make_constructor(struct_name, type_params, type_params_full, lines, concretize_const, has_inner_constructor)
     lines = if concretize_const
         map(line -> _without_default(_is_const_field(line) ? line.args[1] : line), lines)
     else
@@ -224,7 +224,8 @@ function _make_constructor(struct_name, type_params, type_params_full, lines, co
         return Expr(:block)
     end
     inferred = _get_inferred_constructor_params(type_params, type_params_full, var_types)
-    constructors = map(unique((inferred, constructor_params))) do params
+    receivers = has_inner_constructor ? (constructor_params,) : unique((inferred, constructor_params))
+    constructors = map(receivers) do params
         receiver = isempty(params) ? struct_name : Expr(:curly, struct_name, params...)
         return :(
             function $receiver($(field_lines...)) where {$(type_params_full...)}
