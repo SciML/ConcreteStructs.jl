@@ -103,8 +103,8 @@ function _concretize(expr)
     is_mutable = expr.args[1]
     struct_name, type_params, super = _parse_head(expr.args[2])
     body_lines = expr.args[3].args
-    concretize_const = !any(_is_const_field, body_lines) ||
-        !any(_is_inner_constructor, body_lines)
+    has_inner_constructor = any(_is_inner_constructor, body_lines)
+    concretize_const = !any(_is_const_field, body_lines) || !has_inner_constructor
     line_tuples = if concretize_const
         _parse_line.(body_lines)
     else
@@ -124,7 +124,7 @@ function _concretize(expr)
 
     head = Expr(:(<:), struct_type, super)
     constructor_expr = _make_constructor(
-        struct_name, type_params, type_params_full, lines, concretize_const
+        struct_name, type_params, type_params_full, lines, concretize_const, has_inner_constructor
     )
     body = Expr(:block)
     append!(body.args, lines)
@@ -212,7 +212,7 @@ function _parameterize(name, params)
 end
 
 # Make the inner constructor function
-function _make_constructor(struct_name, type_params, type_params_full, lines, concretize_const)
+function _make_constructor(struct_name, type_params, type_params_full, lines, concretize_const, has_inner_constructor)
     length(type_params) == length(type_params_full) && return Expr(:block)
 
     lines = if concretize_const
@@ -227,17 +227,24 @@ function _make_constructor(struct_name, type_params, type_params_full, lines, co
     constructor_params = _get_constructor_params(type_params, var_types)
     new_params = _strip_super(type_params_full)
 
-    name = isempty(constructor_params) ? struct_name : _parameterize(struct_name, constructor_params)
-    call = Expr(:call, name)
-    append!(call.args, field_lines)
-    signature = Expr(:where, call)
-    append!(signature.args, type_params_full)
-    new_call = Expr(:call, _parameterize(:new, new_params))
-    append!(new_call.args, vars)
-    body = quote
-        return $new_call
+    inferred = _get_inferred_constructor_params(type_params, type_params_full, var_types)
+    receivers = has_inner_constructor ? (constructor_params,) : unique((inferred, constructor_params))
+    constructors = map(receivers) do params
+        name = isempty(params) ? struct_name : _parameterize(struct_name, params)
+        call = Expr(:call, name)
+        append!(call.args, field_lines)
+        signature = Expr(:where, call)
+        append!(signature.args, type_params_full)
+        new_call = Expr(:call, _parameterize(:new, new_params))
+        append!(new_call.args, vars)
+        body = quote
+            return $new_call
+        end
+        return Expr(:function, signature, body)
     end
-    return Expr(:function, signature, body)
+    block = Expr(:block)
+    append!(block.args, constructors)
+    return block
 end
 
 
@@ -249,6 +256,48 @@ function _get_constructor_params(type_params, var_types)
     return setdiff(type_params, var_types)
 end
 
+
+function _is_nonbinding_head(head)
+    if head isa GlobalRef && head.mod in (Base, Core)
+        head = head.name
+    elseif head isa Expr && head.head === :. && length(head.args) == 2 &&
+            head.args[1] in (:Base, :Core) && head.args[2] isa QuoteNode
+        head = head.args[2].value
+    end
+    return head in (:Union, :Vararg, :NTuple, Union, Vararg, NTuple)
+end
+
+_extract_matched_params(x) = _extract_matched_params!(Symbol[], x)
+function _extract_matched_params!(params, x)
+    if x isa Symbol
+        push!(params, x)
+    elseif x isa Union{Tuple, AbstractVector}
+        foreach(arg -> _extract_matched_params!(params, arg), x)
+    elseif Meta.isexpr(x, :curly) && !_is_nonbinding_head(x.args[1])
+        _extract_matched_params!(params, @view x.args[2:end])
+    elseif Meta.isexpr(x, :(<:), 1)
+        _extract_matched_params!(params, only(x.args))
+    end
+    return params
+end
+
+function _get_inferred_subparams(type_params)
+    matched = Symbol[]
+    for param in type_params
+        param isa Expr || continue
+        bound = param.head === :(<:) ? last(param.args) : param
+        Meta.isexpr(bound, :curly) && _extract_matched_params!(matched, bound)
+    end
+    return matched
+end
+
+# Keep the shortest prefix that supplies every parameter the fields cannot bind.
+function _get_inferred_constructor_params(type_params, type_params_full, var_types)
+    matched = Set(_get_inferred_subparams(type_params_full))
+    _extract_matched_params!(matched, var_types)
+    stripped = _strip_super(type_params)
+    return stripped[1:something(findlast(p -> !(p in matched), stripped), 0)]
+end
 
 # Strip supertype annotations
 _strip_super(x) = x

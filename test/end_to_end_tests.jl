@@ -3,6 +3,32 @@ using LinearAlgebra: Adjoint
 using Suppressor
 using Test
 
+@concrete struct ValidatedInnerProbe{T}
+    x::Vector{T}
+    y
+    function ValidatedInnerProbe(x::Vector{T}, y::S) where {T, S}
+        y >= 0 || throw(ArgumentError("negative y"))
+        return new{T, S}(x, y + 10)
+    end
+end
+
+@concrete struct CollisionInnerProbe{T, S <: Union{Nothing, T}}
+    x::Vector{T}
+    y
+    function CollisionInnerProbe{T, S}(x::Vector{T}, y::U) where {T, S <: Union{Nothing, T}, U}
+        y >= 0 || throw(ArgumentError("negative y"))
+        return new{T, S, U}(x, y + 10)
+    end
+end
+
+@testset "user inner constructor dispatch" begin
+    @test ValidatedInnerProbe([1.0], 2).y == 12
+    @test_throws ArgumentError ValidatedInnerProbe([1.0], -1)
+    @test ValidatedInnerProbe{Float64}([1.0], 2).y == 2
+    @test CollisionInnerProbe{Float64, Float64}([1.0], 2).y == 12
+    @test_throws ArgumentError CollisionInnerProbe{Float64, Float64}([1.0], -1)
+end
+
 # Test setup
 @concrete struct Plain end
 plain = Plain()

@@ -1,5 +1,7 @@
 using ConcreteStructs: _parse_head, _parse_struct_def, _parse_line
 using ConcreteStructs: _strip_super, _get_subparams, _get_constructor_params
+using ConcreteStructs: _extract_matched_params, _get_inferred_subparams,
+    _get_inferred_constructor_params, _is_nonbinding_head
 using Test
 
 # Test setup
@@ -49,6 +51,8 @@ end
     @test _strip_super(struct_name) == struct_name
     @test _strip_super(kitchen_sink) == :(MyStruct{T1, T2 <: AbstractVector{T1}})
     @test _strip_super([struct_name, sub_typed]) == [struct_name, :(MyStruct{D})]
+    @test _strip_super(:(Vector{T})) == :(Vector{T})
+    @test _strip_super(:(MyStruct{D})) == :(MyStruct{D})
 end
 
 @testset "_get_subparams" begin
@@ -60,4 +64,34 @@ end
     @test _get_constructor_params([:T, :(A <: AbstractVector{T})], [:A, :B]) == []
     @test _get_constructor_params([:iip, :T, :(A <: AbstractVector{T})], [:A, :B]) == [:iip]
     @test _get_constructor_params([:iip, :T, :(A <: AbstractVector{T}), :B], [:B]) == [:iip, :A]
+end
+
+@testset "_extract_matched_params and _get_inferred_constructor_params" begin
+    @test _is_nonbinding_head(GlobalRef(Core, :Union))
+    @test _is_nonbinding_head(GlobalRef(Base, :NTuple))
+    @test _is_nonbinding_head(Union)
+    @test !_is_nonbinding_head(Vector)
+    @test _extract_matched_params(:(Vector{T})) == [:T]
+    @test _extract_matched_params(:(Vector{Vector{T}})) == [:T]
+    @test _extract_matched_params(:(Vector{<:AbstractVector{T}})) == [:T]
+    @test _extract_matched_params(:(Union{Nothing, T})) == Symbol[]
+    @test _extract_matched_params(:(Base.Union{Nothing, T})) == Symbol[]
+    @test _extract_matched_params(:(Core.Union{Nothing, T})) == Symbol[]
+    @test _extract_matched_params(:(Tuple{T, Vararg{U}})) == [:T]
+    @test _extract_matched_params(:(NTuple{N, T})) == Symbol[]
+    @test _extract_matched_params(:(Vector{Union{Nothing, T}})) == Symbol[]
+    @test _extract_matched_params(:(Pair{T, Union{Nothing, S}})) == [:T]
+    @test _extract_matched_params(:(Vector{>:T})) == Symbol[]
+    @test _get_inferred_subparams([:(A <: Vector{Vector{T}})]) == [:T]
+    @test _get_inferred_subparams([:(A <: Vector{<:AbstractVector{T}})]) == [:T]
+    @test _get_inferred_subparams([:(A <: (NTuple{N, T} where {N}))]) == Symbol[]
+    @test _get_inferred_subparams([:(A <: Union{Nothing, T})]) == Symbol[]
+    @test _get_inferred_subparams([:(A <: T)]) == Symbol[]
+    @test _get_inferred_constructor_params([:T], [:T], [:(Vector{T}), :A]) == []
+    @test _get_inferred_constructor_params([:T], [:T], [:(Vector{Vector{T}}), :A]) == []
+    @test _get_inferred_constructor_params([:T], [:T, :(A <: Vector{T})], [:A]) == []
+    @test _get_inferred_constructor_params([:T, :S], [:T, :S, :(A <: Vector{T}), :B], [:A, :B]) == [:T, :S]
+    @test _get_inferred_constructor_params([:iip, :T], [:iip, :T, :(A <: Vector{T}), :B], [:A, :B]) == [:iip]
+    @test _get_inferred_constructor_params([:iip, :T, :(A <: AbstractVector{T}), :B], [:iip, :T, :(A <: AbstractVector{T}), :B], [:B]) == [:iip, :T, :A]
+    @test _get_inferred_constructor_params([:T, :U], [:T, :U, :B], [:(Tuple{T, Vararg{U}}), :B]) == [:T, :U]
 end
