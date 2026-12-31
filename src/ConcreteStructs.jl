@@ -105,15 +105,16 @@ function _concretize(expr)
     body_lines = expr.args[3].args
     concretize_const = !any(_is_const_field, body_lines) ||
         !any(_is_inner_constructor, body_lines)
-    line_tuples = if concretize_const
-        _parse_line.(body_lines)
-    else
-        map(line -> _is_const_field(line) ? (line, nothing) : _parse_line(line), body_lines)
-    end
-    lines = first.(line_tuples)
+    lines = Any[]
     type_params_full = copy(type_params)
-    for (_, param) in line_tuples
-        param === nothing || push!(type_params_full, param)
+    for line in body_lines
+        if !concretize_const && _is_const_field(line)
+            push!(lines, line)
+        else
+            parsed, param = _parse_line(line)
+            push!(lines, parsed)
+            param === nothing || push!(type_params_full, param)
+        end
     end
 
     struct_type = if isempty(type_params_full)
@@ -215,15 +216,19 @@ end
 function _make_constructor(struct_name, type_params, type_params_full, lines, concretize_const)
     length(type_params) == length(type_params_full) && return Expr(:block)
 
-    lines = if concretize_const
-        map(line -> _without_default(_is_const_field(line) ? line.args[1] : line), lines)
-    else
-        map(_without_default, lines)
+    field_lines = Any[]
+    vars = Any[]
+    var_types = Any[]
+    for line in lines
+        if concretize_const && _is_const_field(line)
+            line = line.args[1]
+        end
+        field = _without_default(line)
+        field isa Expr && field.head === :(::) || continue
+        push!(field_lines, field)
+        push!(vars, first(field.args))
+        push!(var_types, last(field.args))
     end
-    field_lines = filter(line -> ((line isa Expr) && (line.head === :(::))), lines)
-    args = map(x -> x.args, field_lines)
-    vars = first.(args)
-    var_types = last.(args)
     constructor_params = _get_constructor_params(type_params, var_types)
     new_params = _strip_super(type_params_full)
 
@@ -252,13 +257,20 @@ end
 
 # Strip supertype annotations
 _strip_super(x) = x
-_strip_super(x::AbstractVector) = map(_strip_super, x)
+_strip_super(x::AbstractVector) = Any[_strip_super(el) for el in x]
 _strip_super(x::Expr) = x.head == :(<:) ? x.args[1] : x
 
 
 # Get the subparameters of supertypes of subtype parameters (sorry)
-_get_subparams(x) = []
-_get_subparams(x::Union{Tuple, AbstractVector}) = vcat(_get_subparams.(x)...)
+_get_subparams(x) = Any[]
+function _get_subparams(x::AbstractVector)
+    subparams = Any[]
+    for el in x
+        el_subparams = _get_subparams(el)
+        el_subparams === nothing || append!(subparams, el_subparams)
+    end
+    return subparams
+end
 function _get_subparams(x::Expr)
     if x.head === :curly
         return x.args[2:end]
